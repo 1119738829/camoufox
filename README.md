@@ -86,6 +86,22 @@ Processing tens of billions of requests per month for thousands of customers, By
 Get 10% off Byteful Residential Bandwidth with the code: CAMOUFOX10
     </td>
   </tr>
+  <tr>
+    <td width="25%" align="center" valign="middle">
+      <a href="https://niuproxy.com/?utm_source=camoufox&utm_medium=camoufox&ref=camoufox" target="_blank">
+        <img width="380" alt="NiuProxy" src="https://github.com/user-attachments/assets/85dc8020-af1b-4c5d-82a0-6024ce54903b"/>
+      </a>
+    </td>
+    <td valign="middle">
+      🚀 <strong>NiuProxy — Exclusive Camoucat Offer | 20% OFF</strong><br>
+      🔥 Special Prices with Code camoufox80:<br>
+      • Static Native ISP — $4.80/IP<br>
+      • Residential 1TB — $0.44/GB<br>
+      • Residential 10TB — $0.30/GB<br>
+      🎁 <strong>Use camoufox80 for 20% OFF all recharges!</strong><br>
+      👉 <a href="https://niuproxy.com/?utm_source=camoufox&utm_medium=camoufox&ref=camoufox">Visit NiuProxy<a>
+    </td>
+  </tr>
 </table>
 
 ## Tools & Services
