@@ -11,7 +11,7 @@ const Cu = Components.utils;
 const {Helper} = ChromeUtils.importESModule('resource://gre/modules/juggler/Helper.js');
 const {NetUtil} = ChromeUtils.importESModule('resource://gre/modules/NetUtil.sys.mjs');
 const {setTimeout} = ChromeUtils.importESModule('resource://gre/modules/Timer.sys.mjs');
-const {normalDelay} = ChromeUtils.importESModule('resource://gre/modules/juggler/input/HumanDelay.js');
+const {keyHold, normalDelay, typeKeys} = ChromeUtils.importESModule('resource://gre/modules/juggler/input/HumanDelay.js');
 
 const obs = Cc["@mozilla.org/observer-service;1"].getService(
   Ci.nsIObserverService
@@ -856,20 +856,24 @@ export class PageAgent {
   // for arrives as an input method commits it.
   async _typeText(text, field) {
     const document = field.ownerDocument;
-    for (const character of text) {
-      if (!isShown(document))
-        return;
-      // Keys sent on would land in whatever took the focus.
-      if (focusedField(this._frameTree.mainFrame().domWindow()) !== field)
-        throw new Error('Cannot insert text: the field lost focus while it was being typed into');
-      const key = {...(usKey(character) ?? {key: 'Process', code: '', keyCode: 229}), location: 0, repeat: false};
-      const started = ChromeUtils.now();
-      await this._dispatchKeyEvent({type: 'keydown', ...key, text: character});
-      await pause(keyHold());
-      await this._dispatchKeyEvent({type: 'keyup', ...key});
+    const keys = [...text].map(character => {
+      const key = usKey(character) ?? {key: 'Process', code: '', keyCode: 229};
+      return {character, code: key.code, shifted: this._needsShift(character), event: {...key, location: 0, repeat: false}};
+    });
+    await typeKeys(keys, {
+      press: async ({character, event}) => {
+        if (!isShown(document))
+          return false;
+        // Keys sent on would land in whatever took the focus.
+        if (focusedField(this._frameTree.mainFrame().domWindow()) !== field)
+          throw new Error('Cannot insert text: the field lost focus while it was being typed into');
+        await this._dispatchKeyEvent({type: 'keydown', ...event, text: character});
+      },
+      release: ({event}) => this._dispatchKeyEvent({type: 'keyup', ...event}),
+      clock: () => ChromeUtils.now(),
       // Timer.sys.mjs reads a negative delay as a huge unsigned one.
-      await pause(Math.max(0, started + keyInterval() - ChromeUtils.now()));
-    }
+      sleep: ms => pause(Math.max(0, ms)),
+    });
   }
 
   async _crash() {
@@ -1019,12 +1023,6 @@ function pause(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
-// How long a person holds a key: 116.25 ms (SD 23.88; Dhakal et al.,
-// "Observations on Typing from 136 Million Keystrokes", CHI 2018), never under
-// 50 ms.
-const keyHold = () => normalDelay(116.25, 23.88, 50);
-// Press to press while typing, from the same study: 238.66 ms, SD 111.60.
-const keyInterval = () => normalDelay(238.66, 111.6, 80);
 // How far a modifier leads the key it modifies, and trails its release: tens
 // of ms. No recorded figure; these keep the mean and spread of the uniform
 // 35-90 ms and 20-65 ms draws they replaced, with those floors.
