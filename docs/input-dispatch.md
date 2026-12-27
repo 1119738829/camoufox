@@ -81,9 +81,12 @@ the backstop. So does the drag path's `juggler-drag-finalized`, per input
 event: an answer a busy page gives later still decides the next event, so the
 drag drops, and mouseup ends the wait. `activateAndRun()` bounds the whole
 slot, tab switch included, at 30s, a backstop for the waits still unbounded in
-it (`TabSwitchDone`, the drag path's `dragover` and cross-process sends). A
+it (the switch's events, the drag path's `dragover` and cross-process sends). A
 slot that expires before its tab switch completes fails its command with "Tab
-switch did not complete within 30000ms"; the chain advances either way.
+switch did not complete within 30000ms"; the chain advances either way. The
+switch is over when the page is in front (`TabSwitched`): `TabSwitchDone` comes
+only once every other tab is put away, which an add-on that opens tabs prevents
+(guard `addon-tabs-while-driven.py`).
 
 **The static check.** `browser/scripts/check-input-dispatch.py`, wired into the
 `static` job of `.github/workflows/tests.yml`. Two exemptions, both

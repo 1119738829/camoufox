@@ -77,6 +77,12 @@ BACKGROUND = """setTimeout(() => setInterval(() => browser.tabs.create({url: 'ta
     fetch('%s' + 'opened').catch(() => {});
     setTimeout(() => browser.tabs.remove(tab.id).catch(() => {}), 300);
   }, () => {}), 500), %d);"""
+# A new tab in front every 150 ms, without a pause.
+STEADY = """setTimeout(() => setInterval(() => browser.tabs.create({url: 'tab.html', active: true})
+  .then(tab => {
+    fetch('%s' + 'opened').catch(() => {});
+    setTimeout(() => browser.tabs.remove(tab.id).catch(() => {}), 300);
+  }, () => {}), 150), %d);"""
 BURSTS = """let n = 0;
 const open = () => browser.tabs.create({url: 'tab.html', active: !!(++n %% 2)})
   .then(tab => {
@@ -337,8 +343,9 @@ async def main() -> int:
             if not Handler.opened:
                 refused.append("the add-on opened no tab")
             checks.append((f"new_page() works, {PAGES - len(refused)} of {PAGES}", refused))
-    clicked, lost = await busy_clicks_beside(BURSTS, url)
-    checks.append((f"a click reaches a busy page under bursts of tabs, {clicked - len(lost)} of {clicked}", lost))
+    for background, what in ((BURSTS, "under bursts of tabs"), (STEADY, "while tabs open without a pause")):
+        clicked, lost = await busy_clicks_beside(background, url)
+        checks.append((f"a click reaches a busy page {what}, {clicked - len(lost)} of {clicked}", lost))
     for in_tab in (True, False):
         wrong = await beside_options(url, in_tab)
         checks.append((f"new_page() works beside an options page {'in a tab' if in_tab else 'in about:addons'}", wrong))

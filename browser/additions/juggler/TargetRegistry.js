@@ -19,15 +19,16 @@ const {setTimeout, clearTimeout} = ChromeUtils.importESModule("resource://gre/mo
 // The per-ack deadline in MouseDispatch.js covers the await that has actually
 // caused all four shipped deadlocks, and apz-repaints-flushed and
 // juggler-drag-finalized share it, but other unbounded waits are reachable
-// from a single slot -- TabSwitchDone, the drag path's dragover waits,
+// from a single slot -- the tab switch, the drag path's dragover waits,
 // and the cross-process dispatchDragEvent sends all have the same shape, and
-// a TabSwitchDone that never fires wedges the chain (#1092). Bounding only the
+// a switch that never ends wedges the chain (#1092). Bounding only the
 // wait that has already bitten us is the posture that produced those four
 // fixes, so bound the slot itself too.
 //
 // Sized as a backstop, not a tuning knob: with a 5s ack deadline a legitimate
 // worst-case input slot approaches 10s, so this must sit well clear of that.
 const kActivationSlotBudgetMs = 30000;
+const kTabSwitchEvents = ['TabSwitched', 'TabSwitchDone'];
 const kSlotExpired = Symbol('activation-slot-expired');
 
 const Cr = Components.results;
@@ -873,15 +874,20 @@ export class PageTarget {
         const expired = new Promise(resolve => {
           timer = setTimeout(() => resolve(kSlotExpired), kActivationSlotBudgetMs);
         });
-        // The tab switch is inside the budget: a TabSwitchDone that never
-        // fires must not wedge the chain, and its listener goes with the slot.
+        // The tab switch is inside the budget: one that never ends must not
+        // wedge the chain, and its listeners go with the slot. It ends when the
+        // page is in front (TabSwitched). TabSwitchDone waits for every other
+        // tab to be put away as well, which took a click 2 s and more while an
+        // add-on opened tabs.
         let onSwitched;
         let entered = false;
         const run = async () => {
           if (tabBrowser.selectedTab !== this._tab) {
             const switched = new Promise(resolve => {
-              onSwitched = () => resolve();
-              ownerWindow.addEventListener('TabSwitchDone', onSwitched, {once: true});
+              // Firefox is in the middle of the switch while it tells of it.
+              onSwitched = () => Promise.resolve().then(() => this.keepSelected() && resolve());
+              for (const event of kTabSwitchEvents)
+                ownerWindow.addEventListener(event, onSwitched);
             });
             tabBrowser.selectedTab = this._tab;
             await switched;
@@ -900,8 +906,8 @@ export class PageTarget {
           }
         } finally {
           clearTimeout(timer);
-          if (onSwitched)
-            ownerWindow.removeEventListener('TabSwitchDone', onSwitched);
+          for (const event of onSwitched ? kTabSwitchEvents : [])
+            ownerWindow.removeEventListener(event, onSwitched);
         }
       } finally {
         notificationsPopup?.style.removeProperty('pointer-events');
