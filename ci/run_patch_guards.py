@@ -97,6 +97,7 @@ GROUPS: Dict[str, Tuple[str, ...]] = {
         "idle-window-trim",
         "input-ack-backstop",
         "input-after-page-close",
+        "intercepted-request-headers",
         "isolated-evaluate",
         "long-press-no-link-preview",
         "main-world-eval",
