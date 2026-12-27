@@ -24,7 +24,15 @@ new_page() waiting for good, the second replaced the page it had just returned.
 A second add-on opens its options page over and over, as a tab of its own and
 inside about:addons:
 
-  - every new_page() returns within 10 s, stays blank, and then loads.
+  - every new_page() returns within 10 s, stays blank, and then loads;
+  - an options page still opens after windows were closed as they started.
+
+Every call made while a window started, or while the page itself loaded, opened
+one more tab. On a slow machine that kept the next window from starting, and
+new_page() with it, until hundreds were open. The second add-on also asks 50
+times at once:
+
+  - it gets one options page.
 
     python browser/tests/playwright/patches/addon-tabs-while-driven.py
 """
@@ -45,6 +53,9 @@ from helpers import resolve_binary  # noqa: E402
 CLICKS, BUSY_CLICKS, PAGES = 300, 15, 25
 SLOWEST_S = 3
 OPTIONS_PAGES = 40
+CALLS = 50
+STARTING = 12
+MIN_TABS = 10  # with fewer than this from the add-on a check says nothing
 NEW_PAGE_S = 10
 START_S = 5  # the add-on's first tab, after the page to click is there
 MANIFEST = {
@@ -56,18 +67,31 @@ MANIFEST = {
     "background": {"scripts": ["background.js"]},
 }
 BACKGROUND = """setTimeout(() => setInterval(() => browser.tabs.create({url: 'tab.html', active: true})
-  .then(tab => setTimeout(() => browser.tabs.remove(tab.id).catch(() => {}), 300), () => {}), 500), %d);""" % (START_S * 1000)
+  .then(tab => {
+    fetch('%s' + 'opened').catch(() => {});
+    setTimeout(() => browser.tabs.remove(tab.id).catch(() => {}), 300);
+  }, () => {}), 500), %d);"""
 BURSTS = """let n = 0;
 const open = () => browser.tabs.create({url: 'tab.html', active: !!(++n %% 2)})
-  .then(tab => setTimeout(() => browser.tabs.remove(tab.id).catch(() => {}), n * 37 %% 300), () => {});
+  .then(tab => {
+    fetch('%s' + 'opened').catch(() => {});
+    setTimeout(() => browser.tabs.remove(tab.id).catch(() => {}), n * 37 %% 300);
+  }, () => {});
 const burst = left => { open(); setTimeout(() => burst(left > 1 ? left - 1 : 20), left > 1 ? 40 : 1000); };
-setTimeout(() => burst(20), %d);""" % (START_S * 1000)
+setTimeout(() => burst(20), %d);"""
 OPTIONS_BACKGROUND = """const shut = async () => {
   const tabs = (await browser.tabs.query({})).filter(tab => /options.html|about:addons/.test(tab.url));
   if (tabs.length) fetch('%s' + 'opened').catch(() => {});
   setTimeout(() => browser.tabs.remove(tabs.map(tab => tab.id)).catch(() => {}), 100);
 };
 setTimeout(() => setInterval(() => browser.runtime.openOptionsPage().then(shut, () => {}), 60), 3000);"""
+AT_ONCE = """setTimeout(async () => {
+  await Promise.race([Promise.all(Array.from({length: %d}, () => browser.runtime.openOptionsPage())),
+                      new Promise(done => setTimeout(done, 5000))]);
+  await new Promise(done => setTimeout(done, 2000));
+  const tabs = (await browser.tabs.query({})).filter(tab => /options.html|about:addons/.test(tab.url));
+  fetch('%s' + 'tabs?' + tabs.length).catch(() => {});
+}, 3000);"""
 PAGE = b"""<!doctype html><title>page</title><body style="margin:0;height:900px"><script>
 document.documentElement.dataset.clicks = 0;
 addEventListener('click', () => document.documentElement.dataset.clicks++, true);
@@ -76,10 +100,13 @@ if (location.pathname === '/busy')
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
-    opened = 0
+    opened = 0  # tabs the add-on opened
+    tabs = None  # options pages it got for its calls at once
 
     def do_GET(self):
         Handler.opened += self.path == "/opened"
+        if self.path.startswith("/tabs?"):
+            Handler.tabs = int(self.path.split("?")[1])
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
         self.send_header("Content-Length", str(len(PAGE)))
@@ -125,14 +152,40 @@ async def click(browser, url: str, clicks: int) -> tuple:
     return i + 1, lost
 
 
+async def clicks_beside(browser, url: str, clicks: int) -> tuple:
+    """click(), which says nothing if the add-on opened too few tabs."""
+    Handler.opened = 0
+    clicked, lost = await click(browser, url, clicks)
+    if Handler.opened < MIN_TABS:
+        lost.append(f"the add-on opened only {Handler.opened} tabs")
+    return clicked, lost
+
+
 async def beside_bursts(url: str) -> tuple:
     from camoucat.async_api import AsyncCamoucat
 
     with tempfile.TemporaryDirectory() as addon:
-        add_on(Path(addon), BURSTS)
+        add_on(Path(addon), BURSTS % (url, START_S * 1000), permissions=["tabs", "<all_urls>"])
         async with AsyncCamoucat(headless=True, os="linux", executable_path=str(resolve_binary()), geoip=False,
                                  addons=[addon], allow_addon_new_tab=True, i_know_what_im_doing=True) as browser:
-            return await click(browser, url + "busy", BUSY_CLICKS)
+            return await clicks_beside(browser, url + "busy", BUSY_CLICKS)
+
+
+async def at_once(url: str, in_tab: bool) -> list:
+    """What went wrong with an add-on's calls for its options page, all at once."""
+    from camoucat.async_api import AsyncCamoucat
+
+    Handler.tabs = None
+    with tempfile.TemporaryDirectory() as addon:
+        add_on(Path(addon), AT_ONCE % (CALLS, url), permissions=["tabs", "<all_urls>"],
+               options_ui={"page": "options.html", "open_in_tab": in_tab})
+        async with AsyncCamoucat(headless=True, os="linux", executable_path=str(resolve_binary()), geoip=False,
+                                 addons=[addon], allow_addon_new_tab=True, i_know_what_im_doing=True) as browser:
+            await browser.new_page()
+            deadline = time.monotonic() + 60
+            while Handler.tabs is None and time.monotonic() < deadline:
+                await asyncio.sleep(0.1)
+    return [] if Handler.tabs == 1 else [f"{CALLS} calls opened {Handler.tabs}"]
 
 
 async def beside_options(url: str, in_tab: bool) -> list:
@@ -165,8 +218,23 @@ async def beside_options(url: str, in_tab: bool) -> list:
                 await context.close()
                 if len(wrong) == 3:
                     break
-    if Handler.opened < 10:
-        wrong.append(f"the options page opened only {Handler.opened} times")
+            opened = Handler.opened
+            for i in range(STARTING):
+                context = await browser.new_context()
+                opening = asyncio.ensure_future(context.new_page())
+                await asyncio.sleep(i * 0.03)
+                await context.close()
+                # Its page is gone, whatever the call says of it.
+                await asyncio.wait([opening], timeout=1)
+                if not opening.cancel():
+                    opening.exception()
+            before, deadline = Handler.opened, time.monotonic() + NEW_PAGE_S
+            while Handler.opened == before and time.monotonic() < deadline:
+                await asyncio.sleep(0.1)
+            if Handler.opened == before:
+                wrong.append("no options page opens after windows closed as they started")
+    if opened < MIN_TABS:
+        wrong.append(f"the options page opened only {opened} times")
     return wrong
 
 
@@ -179,13 +247,13 @@ async def main() -> int:
     url = f"http://127.0.0.1:{server.server_address[1]}/"
     checks = []
     with tempfile.TemporaryDirectory() as addon:
-        add_on(Path(addon), BACKGROUND)
+        add_on(Path(addon), BACKGROUND % (url, START_S * 1000), permissions=["tabs", "<all_urls>"])
         async with AsyncCamoucat(headless=True, os="linux", executable_path=str(resolve_binary()), geoip=False,
                                  addons=[addon], allow_addon_new_tab=True, i_know_what_im_doing=True) as browser:
-            clicked, lost = await click(browser, url, CLICKS)
+            clicked, lost = await clicks_beside(browser, url, CLICKS)
             checks.append((f"a click reaches the page, {clicked - len(lost)} of {clicked}", lost))
 
-            refused = []
+            refused, Handler.opened = [], 0
             for _ in range(PAGES):
                 context = await browser.new_context()
                 try:
@@ -196,12 +264,17 @@ async def main() -> int:
                 except Exception as e:
                     refused.append(str(e).split("\n")[0])
                 await context.close()
+            # new_page() is quick, and the add-on opens two tabs a second.
+            if not Handler.opened:
+                refused.append("the add-on opened no tab")
             checks.append((f"new_page() works, {PAGES - len(refused)} of {PAGES}", refused))
     clicked, lost = await beside_bursts(url)
     checks.append((f"a click reaches a busy page under bursts of tabs, {clicked - len(lost)} of {clicked}", lost))
     for in_tab in (True, False):
         wrong = await beside_options(url, in_tab)
         checks.append((f"new_page() works beside an options page {'in a tab' if in_tab else 'in about:addons'}", wrong))
+        wrong = await at_once(url, in_tab)
+        checks.append((f"{CALLS} calls at once open one options page {'in a tab' if in_tab else 'in about:addons'}", wrong))
     for what, wrong in checks:
         print(f"  {'FAIL' if wrong else 'PASS'}  {what}" + (f": {wrong[:3]}" if wrong else ""))
     failed = sum(bool(wrong) for _, wrong in checks)
