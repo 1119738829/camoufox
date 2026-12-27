@@ -19,16 +19,18 @@ const {setTimeout, clearTimeout} = ChromeUtils.importESModule("resource://gre/mo
 // The per-ack deadline in MouseDispatch.js covers the await that has actually
 // caused all four shipped deadlocks, and apz-repaints-flushed and
 // juggler-drag-finalized share it, but other unbounded waits are reachable
-// from a single slot -- TabSwitchDone, the drag path's dragover waits,
+// from a single slot -- the tab switch, the drag path's dragover waits,
 // and the cross-process dispatchDragEvent sends all have the same shape, and
-// a TabSwitchDone that never fires wedges the chain (#1092). Bounding only the
+// a switch that never ends wedges the chain (#1092). Bounding only the
 // wait that has already bitten us is the posture that produced those four
 // fixes, so bound the slot itself too.
 //
 // Sized as a backstop, not a tuning knob: with a 5s ack deadline a legitimate
 // worst-case input slot approaches 10s, so this must sit well clear of that.
 const kActivationSlotBudgetMs = 30000;
+const kTabSwitchEvents = ['TabSwitched', 'TabSwitchDone'];
 const kSlotExpired = Symbol('activation-slot-expired');
+const kPageClosed = 'The page was closed before its command was done';
 
 const Cr = Components.results;
 
@@ -121,12 +123,13 @@ function withProxyAuth(proxy, auth) {
 
 // Camoucat: WebRTC must not gather around a Juggler proxy, which is not in
 // network.proxy.*. WebRTCIPManager::IsProxied reads this in the content process.
-function recordProxied(owner) {
+function recordProxied(owner, carriesDoH = false) {
   Services.prefs.getDefaultBranch('roverfox.s.').setCharPref(`webrtc_proxied_${owner}`, '1');
   // Firefox turns prefetch off at its first proxied load. A document with no
   // load yet (about:blank, a fulfilled route) would resolve its dns-prefetch
-  // links on this machine's resolver until then.
-  Services.prefs.getDefaultBranch('network.dns.').setBoolPref('disablePrefetch', true);
+  // links on this machine's resolver until then. A proxy that carries DoH is
+  // the network, as with no proxy: prefetches are resolved by DoH through it.
+  Services.prefs.getDefaultBranch('network.dns.').setBoolPref(carriesDoH ? 'prefetch_via_proxy' : 'disablePrefetch', true);
 }
 
 // Whether a channel was made for a page (a document, a frame, a worker), as
@@ -280,6 +283,12 @@ export class TargetRegistry {
     this._browserIdToActor = new Map();
 
     this._proxiesWithClashingAuthCacheKeys = new Set();
+    // Camoucat: userContextId => {proxy, extraHTTPHeaders} of a closed context.
+    // Its pages' beacons, keepalive fetches and service workers outlive it, and
+    // went out direct once the context was forgotten.
+    this._closedContexts = new Map();
+    // proxy => the requests under way that a closed context left behind.
+    this._leftoverRequests = new Map();
     this._browserProxy = null;
     this._sharedTrafficContext = null;
     this._launchProxyAuth = readLaunchProxyAuth();
@@ -437,40 +446,63 @@ export class TargetRegistry {
   // Firefox uses nsHttpAuthCache to cache authentication to the proxy.
   // If we're provided with a single proxy with a multiple different authentications, then
   // we should clear the nsHttpAuthCache on every request.
-  shouldBustHTTPAuthCacheForProxy(proxy) {
-    return this._proxiesWithClashingAuthCacheKeys.has(proxy);
+  shouldBustHTTPAuthCacheForProxy(proxy, channel) {
+    const didClash = this._proxiesWithClashingAuthCacheKeys.has(proxy);
+    this._trackLeftoverRequest(proxy, channel);
+    return didClash || this._proxiesWithClashingAuthCacheKeys.has(proxy);
+  }
+
+  // Camoucat: a closed context's credentials clash with an open one's only
+  // while a request it left behind can use them. Counting every closed context
+  // would have a browser that takes a new username per context authenticate
+  // each of its connections twice.
+  _trackLeftoverRequest(proxy, channel) {
+    let changed = false;
+    for (const [leftoverProxy, channels] of this._leftoverRequests) {
+      for (const leftover of channels) {
+        if (!leftover.isPending())
+          channels.delete(leftover);
+      }
+      if (channels.size)
+        continue;
+      this._leftoverRequests.delete(leftoverProxy);
+      changed = true;
+      // Its credentials may be the cached ones.
+      if (this._proxiesWithClashingAuthCacheKeys.has(leftoverProxy))
+        Services.obs.notifyObservers(null, "net:clear-active-logins");
+    }
+    if (this._closedContexts.get(channel.loadInfo?.originAttributes.userContextId)?.proxy === proxy) {
+      if (!this._leftoverRequests.has(proxy)) {
+        this._leftoverRequests.set(proxy, new Set());
+        changed = true;
+      }
+      this._leftoverRequests.get(proxy).add(channel);
+    }
+    if (changed)
+      this._updateProxiesWithSameAuthCacheAndDifferentCredentials();
   }
 
   _updateProxiesWithSameAuthCacheAndDifferentCredentials() {
-    const proxyIdToCredentials = new Map();
     const allProxies = [...this._browserContextIdToBrowserContext.values()].map(bc => bc._proxy).filter(Boolean);
     if (this._browserProxy)
       allProxies.push(this._browserProxy);
     // A closed context's proxy still carries the browser's own traffic.
     if (this._sharedTrafficContext?._proxy)
       allProxies.push(this._sharedTrafficContext._proxy);
-    const proxyAuthCacheKeyAndProxy = allProxies.map(proxy => [
-      JSON.stringify({
-        type: proxy.type,
-        host: proxy.host,
-        port: proxy.port,
-      }),
-      proxy,
-    ]);
+    allProxies.push(...this._leftoverRequests.keys());
+    const proxiesByCacheKey = new Map();
+    for (const proxy of allProxies) {
+      const cacheKey = JSON.stringify({type: proxy.type, host: proxy.host, port: proxy.port});
+      proxiesByCacheKey.set(cacheKey, [...(proxiesByCacheKey.get(cacheKey) || []), proxy]);
+    }
     this._proxiesWithClashingAuthCacheKeys.clear();
-
-    proxyAuthCacheKeyAndProxy.sort(([cacheKey1], [cacheKey2]) => cacheKey1 < cacheKey2 ? -1 : 1);
-    for (let i = 0; i < proxyAuthCacheKeyAndProxy.length - 1; ++i) {
-      const [cacheKey1, proxy1] = proxyAuthCacheKeyAndProxy[i];
-      const [cacheKey2, proxy2] = proxyAuthCacheKeyAndProxy[i + 1];
-      if (cacheKey1 !== cacheKey2)
+    for (const proxies of proxiesByCacheKey.values()) {
+      if (proxies.every(({username, password}) => username === proxies[0].username && password === proxies[0].password))
         continue;
-      if (proxy1.username === proxy2.username && proxy1.password === proxy2.password)
-        continue;
-      // `proxy1` and `proxy2` have the same caching key, but serve different credentials.
-      // We have to bust HTTP Auth Cache everytime there's a request that will use either of the proxies.
-      this._proxiesWithClashingAuthCacheKeys.add(proxy1);
-      this._proxiesWithClashingAuthCacheKeys.add(proxy2);
+      // These have the same caching key, but not all the same credentials.
+      // We have to bust HTTP Auth Cache everytime there's a request that will use any of them.
+      for (const proxy of proxies)
+        this._proxiesWithClashingAuthCacheKeys.add(proxy);
     }
   }
 
@@ -480,26 +512,47 @@ export class TargetRegistry {
 
   setBrowserProxy(proxy) {
     this._browserProxy = withProxyAuth(proxy, this._launchProxyAuth);
-    recordProxied('browser');
+    recordProxied('browser', this.carriesDoH(this._browserProxy));
     this._updateProxiesWithSameAuthCacheAndDifferentCredentials();
+  }
+
+  // Camoucat: when the browser resolves names by DoH alone, the launch proxy
+  // carries the DoH requests and is given addresses, as the network is with
+  // no proxy (docs/proxy-dns.md).
+  carriesDoH(proxy) {
+    return !!proxy && proxy.type === 'socks' && proxy === this._browserProxy &&
+        Services.prefs.getIntPref('network.trr.mode', 0) === 3;
   }
 
   getProxyInfo(channel) {
     const loadInfo = channel.loadInfo;
     const originAttributes = loadInfo && loadInfo.originAttributes;
-    const browserContext = originAttributes ? this.browserContextForUserContextId(originAttributes.userContextId) : null;
+    const userContextId = originAttributes ? originAttributes.userContextId : 0;
+    const browserContext = originAttributes ? this.browserContextForUserContextId(userContextId) : null;
+    const contextProxy = browserContext ? browserContext._proxy : this._closedContexts.get(userContextId)?.proxy;
     // Prefer context proxy and fallback to browser-level proxy.
-    let proxyInfo = (browserContext && browserContext._proxy) || this._browserProxy;
+    let proxyInfo = contextProxy || this._browserProxy;
     // Camoucat: with proxies on contexts only, the browser's own traffic (the
     // push websocket every context shares, media plugin update checks) went
     // out direct, from this machine's address. It takes the first proxied
     // context's proxy instead, for the browser's life, so it never moves as
-    // contexts open and close. A page's own request keeps its context's choice.
-    if (!proxyInfo && !belongsToPage(loadInfo))
+    // contexts open and close. A page's own request keeps its context's choice,
+    // open or closed; in a container no context ever had, it has none to keep.
+    const isUnowned = userContextId && !browserContext && !this._closedContexts.has(userContextId);
+    if (!proxyInfo && (isUnowned || !belongsToPage(loadInfo)))
       proxyInfo = this._sharedTrafficContext?._proxy || null;
     if (!proxyInfo || proxyInfo.bypass.some(domainSuffix => channel.URI.host.endsWith(domainSuffix)))
       return null;
     return proxyInfo;
+  }
+
+  // The extra headers of the context, open or closed, that has a container.
+  // Container 0 is the browser's own as well, and its requests are not a page's.
+  extraHTTPHeadersForContainer(userContextId) {
+    if (!userContextId)
+      return [];
+    const context = this.browserContextForUserContextId(userContextId) || this._closedContexts.get(userContextId);
+    return context?.extraHTTPHeaders || [];
   }
 
   defaultContext() {
@@ -578,8 +631,7 @@ export class TargetRegistry {
 
     const window = Services.ww.openWindow(null, AppConstants.BROWSER_CHROME_URL, '_blank', features, args);
     await waitForWindowReady(window);
-    if (window.gBrowser.browsers.length !== 1)
-      throw new Error(`Unexpected number of tabs in the new window: ${window.gBrowser.browsers.length}`);
+    // The first tab is the page. An add-on can have opened others by now.
     const browser = window.gBrowser.browsers[0];
     let target = this._browserToTarget.get(browser);
     while (!target) {
@@ -815,6 +867,7 @@ export class PageTarget {
     // Serialize all tab-switching commands per tabbed browser
     // to disallow concurrent tab switching.
     const result = globalTabAndWindowActivationChain.then(async () => {
+      this._throwIfClosed();
       this._window.focus();
       const notificationsPopup = muteNotificationsPopup ? this._linkedBrowser?.ownerDocument.getElementById('notification-popup') : null;
       notificationsPopup?.style.setProperty('pointer-events', 'none');
@@ -823,15 +876,25 @@ export class PageTarget {
         const expired = new Promise(resolve => {
           timer = setTimeout(() => resolve(kSlotExpired), kActivationSlotBudgetMs);
         });
-        // The tab switch is inside the budget: a TabSwitchDone that never
-        // fires must not wedge the chain, and its listener goes with the slot.
+        // The tab switch is inside the budget: one that never ends must not
+        // wedge the chain, and its listeners go with the slot. It ends when the
+        // page is in front (TabSwitched). TabSwitchDone waits for every other
+        // tab to be put away as well, which took a click 2 s and more while an
+        // add-on opened tabs.
         let onSwitched;
         let entered = false;
+        // A closed page never comes to the front or answers, and every other
+        // page's input waits behind this slot.
+        const closed = Promise.withResolvers();
+        const removeListener = helper.on(this._registry, TargetRegistry.Events.TargetDestroyed,
+            () => this._disposed && closed.reject(new Error(kPageClosed)));
         const run = async () => {
           if (tabBrowser.selectedTab !== this._tab) {
             const switched = new Promise(resolve => {
-              onSwitched = () => resolve();
-              ownerWindow.addEventListener('TabSwitchDone', onSwitched, {once: true});
+              // Firefox is in the middle of the switch while it tells of it.
+              onSwitched = () => Promise.resolve().then(() => !this._disposed && this.keepSelected() && resolve());
+              for (const event of kTabSwitchEvents)
+                ownerWindow.addEventListener(event, onSwitched);
             });
             tabBrowser.selectedTab = this._tab;
             await switched;
@@ -840,7 +903,7 @@ export class PageTarget {
           return callback();
         };
         try {
-          if (await Promise.race([run(), expired]) === kSlotExpired) {
+          if (await Promise.race([run(), expired, closed.promise]) === kSlotExpired) {
             dump(`[juggler] WARN activation-chain slot exceeded ` +
                  `${kActivationSlotBudgetMs}ms; advancing the chain without it\n`);
             // The command never ran, so it must not report success; the chain
@@ -850,8 +913,9 @@ export class PageTarget {
           }
         } finally {
           clearTimeout(timer);
-          if (onSwitched)
-            ownerWindow.removeEventListener('TabSwitchDone', onSwitched);
+          removeListener();
+          for (const event of onSwitched ? kTabSwitchEvents : [])
+            ownerWindow.removeEventListener(event, onSwitched);
         }
       } finally {
         notificationsPopup?.style.removeProperty('pointer-events');
@@ -859,6 +923,22 @@ export class PageTarget {
     });
     globalTabAndWindowActivationChain = result.catch(error => { /* swallow errors to keep chain running */ });
     return result;
+  }
+
+  // An add-on's new tab can take the front after activateAndRun gave it to
+  // this one. Returns whether this tab is in front: until Firefox has finished
+  // the switch, the page takes no mouse input, though it may be on screen.
+  keepSelected() {
+    this._throwIfClosed();
+    const {gBrowser} = this._window;
+    if (gBrowser.selectedTab !== this._tab)
+      gBrowser.selectedTab = this._tab;
+    return !gBrowser._switcher || gBrowser._switcher.visibleTab === this._tab;
+  }
+
+  _throwIfClosed() {
+    if (this._disposed)
+      throw new Error(kPageClosed);
   }
 
   frameIdToBrowsingContext(frameId) {
@@ -1589,6 +1669,7 @@ class BrowserContext {
     this._permissions = new Map();
     this._registry._browserContextIdToBrowserContext.set(this.browserContextId, this);
     this._registry._userContextIdToBrowserContext.set(this.userContextId, this);
+    this._registry._closedContexts.delete(this.userContextId);
     this._proxy = null;
     // Camoucat: credentials for this context's SOCKS5 proxy (takeProxyAuth).
     this._proxyAuth = null;
@@ -1667,6 +1748,7 @@ class BrowserContext {
     }
     this._registry._browserContextIdToBrowserContext.delete(this.browserContextId);
     this._registry._userContextIdToBrowserContext.delete(this.userContextId);
+    this._registry._closedContexts.set(this.userContextId, {proxy: this._proxy, extraHTTPHeaders: this.extraHTTPHeaders});
     this._registry._updateProxiesWithSameAuthCacheAndDifferentCredentials();
     this._resolveDestroyed();
   }
@@ -1674,6 +1756,13 @@ class BrowserContext {
   setProxy(proxy) {
     // Clear AuthCache.
     Services.obs.notifyObservers(null, "net:clear-active-logins");
+    // Camoucat: Playwright gives a persistent context the launch proxy a
+    // second time, as the context's. It is the launch proxy, with its
+    // credentials and its name resolution (docs/proxy-dns.md).
+    if (this === this._registry._defaultContext) {
+      this._registry.setBrowserProxy(proxy);
+      return;
+    }
     this._proxy = withProxyAuth(proxy, this._proxyAuth);
     if (this._proxy && !this._registry._sharedTrafficContext)
       this._registry._sharedTrafficContext = this;
