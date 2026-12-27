@@ -86,7 +86,9 @@ slot that expires before its tab switch completes fails its command with "Tab
 switch did not complete within 30000ms"; the chain advances either way. The
 switch is over when the page is in front (`TabSwitched`): `TabSwitchDone` comes
 only once every other tab is put away, which an add-on that opens tabs prevents
-(guard `addon-tabs-while-driven.py`).
+(guard `addon-tabs-while-driven.py`). A page that closes ends its slot, and the
+commands it still has queued fail at once: they held every other page's input
+for up to 30s each (guard `input-after-page-close.py`).
 
 **The static check.** `browser/scripts/check-input-dispatch.py`, wired into the
 `static` job of `.github/workflows/tests.yml`. Two exemptions, both

@@ -95,6 +95,7 @@ GROUPS: Dict[str, Tuple[str, ...]] = {
         "humanize",
         "idle-window-trim",
         "input-ack-backstop",
+        "input-after-page-close",
         "isolated-evaluate",
         "long-press-no-link-preview",
         "main-world-eval",

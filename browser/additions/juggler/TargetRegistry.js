@@ -30,6 +30,7 @@ const {setTimeout, clearTimeout} = ChromeUtils.importESModule("resource://gre/mo
 const kActivationSlotBudgetMs = 30000;
 const kTabSwitchEvents = ['TabSwitched', 'TabSwitchDone'];
 const kSlotExpired = Symbol('activation-slot-expired');
+const kPageClosed = 'The page was closed before its command was done';
 
 const Cr = Components.results;
 
@@ -866,6 +867,7 @@ export class PageTarget {
     // Serialize all tab-switching commands per tabbed browser
     // to disallow concurrent tab switching.
     const result = globalTabAndWindowActivationChain.then(async () => {
+      this._throwIfClosed();
       this._window.focus();
       const notificationsPopup = muteNotificationsPopup ? this._linkedBrowser?.ownerDocument.getElementById('notification-popup') : null;
       notificationsPopup?.style.setProperty('pointer-events', 'none');
@@ -881,11 +883,16 @@ export class PageTarget {
         // add-on opened tabs.
         let onSwitched;
         let entered = false;
+        // A closed page never comes to the front or answers, and every other
+        // page's input waits behind this slot.
+        const closed = Promise.withResolvers();
+        const removeListener = helper.on(this._registry, TargetRegistry.Events.TargetDestroyed,
+            () => this._disposed && closed.reject(new Error(kPageClosed)));
         const run = async () => {
           if (tabBrowser.selectedTab !== this._tab) {
             const switched = new Promise(resolve => {
               // Firefox is in the middle of the switch while it tells of it.
-              onSwitched = () => Promise.resolve().then(() => this.keepSelected() && resolve());
+              onSwitched = () => Promise.resolve().then(() => !this._disposed && this.keepSelected() && resolve());
               for (const event of kTabSwitchEvents)
                 ownerWindow.addEventListener(event, onSwitched);
             });
@@ -896,7 +903,7 @@ export class PageTarget {
           return callback();
         };
         try {
-          if (await Promise.race([run(), expired]) === kSlotExpired) {
+          if (await Promise.race([run(), expired, closed.promise]) === kSlotExpired) {
             dump(`[juggler] WARN activation-chain slot exceeded ` +
                  `${kActivationSlotBudgetMs}ms; advancing the chain without it\n`);
             // The command never ran, so it must not report success; the chain
@@ -906,6 +913,7 @@ export class PageTarget {
           }
         } finally {
           clearTimeout(timer);
+          removeListener();
           for (const event of onSwitched ? kTabSwitchEvents : [])
             ownerWindow.removeEventListener(event, onSwitched);
         }
@@ -921,10 +929,16 @@ export class PageTarget {
   // this one. Returns whether this tab is in front: until Firefox has finished
   // the switch, the page takes no mouse input, though it may be on screen.
   keepSelected() {
+    this._throwIfClosed();
     const {gBrowser} = this._window;
     if (gBrowser.selectedTab !== this._tab)
       gBrowser.selectedTab = this._tab;
     return !gBrowser._switcher || gBrowser._switcher.visibleTab === this._tab;
+  }
+
+  _throwIfClosed() {
+    if (this._disposed)
+      throw new Error(kPageClosed);
   }
 
   frameIdToBrowsingContext(frameId) {
