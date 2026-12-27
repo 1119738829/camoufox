@@ -13,7 +13,6 @@ resolve ── static ─────────────── lint, tribal
                                 └─ once guards and build-tester pass:
                                      ├─ playwright × 6 shards   (upstream suite + our own)
                                      ├─ native ───────── leaks, contexts, crash recovery
-                                     ├─ sundial ──────── stealth grade
                                      └─ growth × 7 shards  memory growth, one test per runner
                              │
                           summary ──► one comment on the PR ──► gate: "All tests passed"
@@ -21,9 +20,8 @@ resolve ── static ─────────────── lint, tribal
 
 A push to `main` whose tree a passing pull request run already tested (nothing
 else merged in between) runs none of that again. `resolve` finds the run
-(`ci.carry`), `carry-browser` takes over the browser it tested, `sundial` runs
-against it, since a pull request from a fork has no credential for it, and
-`summary` reports the carried results with this run's grade, the newest of each
+(`ci.carry`), `carry-browser` caches the browser it tested for `main` when that
+run built one, and `summary` reports the carried results, the newest of each
 from every attempt of the run (`ci.carry --results`). Each pull request
 run records the tree it tested as a `tested-tree-<tree>` artifact. A push that
 lands any other tree, or whose run's browser has expired (three days), is tested
@@ -42,7 +40,6 @@ in full.
 | `native` | `ci.run_native --subset browser` | Leaks, context isolation, crash recovery ([below](#camoucats-own-suite)) |
 | `growth` | `ci.run_native --subset growth --shard i/2` | Memory growth, in two shards |
 | `carry-browser` | | A carried push to `main`: the pull request run's browser, cached for `main` when it was built |
-| `sundial` | `ci.run_sundial` | The stealth grade ([below](#stealth-grade)) |
 | `summary` | `ci.summarize` | Folds every result into one table and a pull request comment |
 | `gate` | | The required check, **`All tests passed`** |
 
@@ -58,7 +55,7 @@ the static job's `python3 -m ci.check_no_driver` fails a pull request that adds
 `python/`, `typescript/`, any `camoucat/` module but its `__init__.py` (camoucore's
 `wrapper-init.py`, byte for byte) and `__main__.py`, or Python or TypeScript
 outside `browser/`, `ci/`, `.github/` and `packages/camoufox/`. It also fails a test that imports
-`camoucat.<module>` for a module camoucore.camoucat does not have: core modules such as `virtdisplay`, `fpgen_model` and `_warnings` are
+`camoucat.<module>` for a module camoucore.camoucat does not have: core modules such as `virtdisplay`, `browserforge_model` and `_warnings` are
 `camoucore.<module>`.
 
 What this repository still releases is the `camoucat` package on PyPI and npm,
@@ -89,7 +86,7 @@ Every job that drives the browser installs the driver the same way, through
 | `ci/driver-ref` | What the jobs install |
 |---|---|
 | missing or empty (the default) | The wrapper from this checkout, `pip install "./packages/camoucat/pypi[<extras>]"`, which resolves the pinned `camoucore` from PyPI; where a job asks for npm, `packages/camoucat/npm` packed and installed with its pinned camoucore |
-| a camoucore branch, tag or commit | That camoucore commit, checked out into `.ci-work/camoucore` and installed by its `scripts/install-driver.sh <wrapper> <venv> <npm-dir>` (`camoucat`, or `camoufox` for the static job's second install), then this checkout's wrapper on top without dependencies (`pip install --no-deps`, and `packages/camoucat/npm` packed and installed), so `camoucat` is that commit's launcher with this repository's pin |
+| a camoucore branch, tag or commit | That camoucore commit, checked out into `.ci-work/camoucore` and installed by its `scripts/install-driver.sh <wrapper> <venv> <npm-dir>` (`camoucat`, or `camoufox` for the static job's second install), then this checkout's wrapper on top without dependencies (`pip install --no-deps`, and `packages/camoucat/npm` packed with its camoucore pin set to the version just installed, and installed), so `camoucat` is that commit's launcher with this repository's pin |
 
 The file holds one ref; lines starting with `#` are ignored. Set it on a branch
 that needs unreleased driver code, and empty it again once that driver is
@@ -101,7 +98,7 @@ would then fail on a change it never made. The `resolve` job's
 `python3 -m ci.check_driver_ref --on-main` fails `main` on anything else.
 
 The generators that write driver data (`browser/scripts/gen-fonts-json.py`,
-`gen-font-groups.py`) write into a camoucore checkout: `--camoucore <dir>`,
+`gen-font-bases.py`) write into a camoucore checkout: `--camoucore <dir>`,
 `CAMOUCORE_DIR`, or a `camoucore` directory next to this checkout. Their output
 lands through a camoucore pull request. The drift checks here
 (`verify-fonts.py`, `ci/tests/test_essential_aliases.py`,
@@ -257,36 +254,11 @@ authority on what fails; a local run is a hypothesis.
 | Settled decisions | Every mechanically checkable rule in [`ci/tribal-rules.yml`](tribal-rules.yml) (`test_tribal_rules.py`) |
 | GPU display | `headless="virtual-gpu"` renders on the card `CAMOUCAT_GPU` names, the identity claims that card, and the Xorg server exits with the browser (`test_gpu_display.py`). No runner has a GPU, so the `gpu` subset is run by hand and is not part of `all` |
 
-## Stealth grade
-
-`ci/run_sundial.py` reports **a letter grade and a count**, nothing else: no
-vector name, value or source, and no per-category breakdown. Everything that
-leaves `redact()` is checked against a whitelist (`_PUBLISHABLE`), so adding a
-field fails the run. The request asks for the score only (`?auto=1&score=1`),
-and a full report arriving anyway fails the run.
-
-```json
-{ "grade": "A", "checks_total": 412, "checks_passed": 403, "pass_rate": 0.978,
-  "out_of_scope_failed": 6, "cross_os_total": 24, "cross_os_passed": 5,
-  "os": "linux", "sundial_version": "0.3.1", "schema_version": 1 }
-```
-
-| Setting | Where |
-|---|---|
-| On/off switch, gated categories, `min_pass_rate` | [`ci/sundial.yml`](sundial.yml) |
-| Credential | `SUNDIAL_AUTOMATION_KEY` secret; `SUNDIAL_USERNAME` is optional |
-| Keep an encrypted full report for yourself | `SUNDIAL_REPORT_AGE_RECIPIENT` (an `age` public key) |
-
-Cross-OS checks read the host rather than the disguise, so they are counted
-separately and never scored. Without a credential (a fork pull request) the job
-is skipped and the summary says so.
-
-To see which category fails, run locally; `--explain` is refused under GitHub
-Actions:
-
-```bash
-python3 -m ci.run_sundial --explain --binary /path/to/camoucat-bin
-```
+The native gate fails on any skip unless its full reason matches a pattern in
+`ALLOWED_SKIP_REASONS` in [ci/run_native.py](run_native.py). A test may
+skip when there is no separate driver to kill, the target process is absent
+from this build, memory growth stays below the noise floor, or FrameTree.js
+has no cached sandbox. A missing Xvfb fails the display tests directly.
 
 ## Blocking a merge
 
@@ -298,13 +270,8 @@ Anything that is not `success` fails it, including `skipped`, except:
 |---|---|
 | `build`, `preflight` | The browser was fetched, not compiled |
 | `fetch-browser` | The browser was compiled, not fetched |
-| `sundial` | Disabled in `ci/sundial.yml`, or no credential |
 | `carry-browser` | The push to `main` was not carried |
-| every suite but `sundial` | The push to `main` was carried; `summary` requires their results from the pull request run |
-
-`sundial` may also record a `skip` result when the sundial service is
-unreachable. A rejected credential, a full report, or a score under the floor
-still fails.
+| every suite | The push to `main` was carried; `summary` requires their results from the pull request run |
 
 The settings are in [`ci/branch-protection.json`](branch-protection.json). To
 apply them (needs admin):
@@ -328,7 +295,7 @@ Each tier gates the next, so a lint failure never reaches the build:
 | 0 static | lint, self-tests, settled decisions | seconds |
 | 1 browser | build and five preflights (browser sources changed) or fetch (they did not) | minutes to hours |
 | 2a smoke | patch guards, skiplist audit, build-tester | about 15 min |
-| 2b full | Playwright × 6, native, growth × 7, stealth | about 40 min |
+| 2b full | Playwright × 6, native, growth × 7 | about 40 min |
 | 3 gate | the required check | seconds |
 
 | Mechanism | Effect |
@@ -387,9 +354,9 @@ tag vX.Y.Z ─► plan ─► build-library ─► promote-browser ─► publis
   dispatched on)                                                     │
      ┌───────────────────────────────────────────────────────────────┘
      ▼
-dispatch on main ─► ubo ─► tests ─► plan ─► build-browser ─► publish-browser
-                  (AMO's  (tests.yml,       (only if its      v156.0.1-beta.N
-                   newest) unless main's     sources changed)  (prerelease)
+dispatch on main ─► ubo ─► tests ─► plan ─► build-browser ─► sign-windows ─► publish-browser
+                  (AMO's  (tests.yml,       (only if its     (Windows)       v156.0.1-beta.N
+                   newest) unless main's     sources changed)                 (prerelease)
                            run passed it)
 ```
 
@@ -402,14 +369,51 @@ dispatch on main ─► ubo ─► tests ─► plan ─► build-browser ─►
 | The browser is built only when its sources changed | `ci.browser_inputs.source_digest()` hashes the browser's sources. Each browser release carries a `manifest.json` with that digest, its commit, and the interface it speaks (`browser/INTERFACE`). A matching release is reused; otherwise `plan` takes the next unused `beta.N`. Nothing is committed: `ci.release set-build` writes the number into the build's tree. |
 | uBlock Origin | Every browser package bundles the uBO release pinned in [`browser/scripts/data/ubo.json`](../browser/scripts/data/ubo.json) under `addons/UBO/` ([`browser/scripts/fetch-ubo.py`](../browser/scripts/fetch-ubo.py)), and the drivers load it from there. A cut reads the pin once, in the `ubo` job before `tests`, and hands it to the tests and every build, so the browser ships the uBO it was tested with. A bump is a reviewed commit (`fetch-ubo.py newest` prints the candidate). Its `manifest.json` (`ubo`) and release notes name it. A reused browser keeps the uBO it was built with. |
 | Builds are attested | `gh attestation verify <file> --repo daijro/camoucat` |
+| Windows builds are signed | Once [set up](#signing), `sign-windows` Authenticode-signs every unsigned `.exe` and `.dll` in the Windows packages before they are published, and fails the release if any file is left without a valid signature. |
 | The pairing | `build-library` stamps the browser release built from the same sources into both copies of `browser-pin.json` and the wrapper versions into both manifests (`ci.release stamp --browser-tag <tag> --py-version <v> --npm-version <v>`), builds the wheel, sdist and npm tarball once, and checks that each installs and exposes the pin. To test a branch against a browser release, `ci.release stamp --browser-tag <tag>` without versions writes the pin into the installed packages, as `fetch-browser` does. |
 | What publishes a wrapper | `ci.release lib-plan` publishes when anything the wrapper ships changed (`packages/camoucat/`, or the browser), each registry only if its package differs from the newest one there (`lib-diff`). It refuses a wrapper while `ci/driver-ref` is set or the pinned `camoucore` is missing from PyPI or npm: a stable tag fails, a prerelease publishes the browser alone. |
 | Promotion | Refused unless the tag is a browser release, its commit is on `main`, and `All tests passed` succeeded on it. The release becomes stable and latest without a rebuild. |
 | Failed publish | Re-run the failed jobs; every tag comes from `plan`. |
-| Credentials | None stored. |
+| Credentials | None stored. Azure signing trusts the `release-signing` environment's OIDC token. |
 
 Releases cut before manifests existed (up to `v156.0.1-beta.32`) pair by the tag
 `upstream.sh` names.
+
+### Signing
+
+`sign-windows` signs with [Azure Artifact
+Signing](https://learn.microsoft.com/azure/artifact-signing/). The certificate
+names the publisher whose identity Microsoft validated. It lives three days, so
+every signature is timestamped. Windows checks the signature when it runs a
+file; no page can see it. While the
+`ARTIFACT_SIGNING_ACCOUNT` variable is unset the job is skipped and the packages
+are published unsigned; once it is set, a failure to sign stops the release. One-time setup:
+
+1. In a pay-as-you-go Azure subscription, create an Artifact Signing account
+   and pass its organization identity validation.
+2. Create a **Public Trust** certificate profile on the validated identity.
+3. Register an app in Microsoft Entra ID. Give it a federated credential for
+   GitHub Actions with the subject `repo:daijro/camoucat:environment:release-signing`,
+   and the **Artifact Signing Certificate Profile Signer** role on the
+   certificate profile.
+4. In the repository, create the `release-signing` environment and limit its
+   deployment branches to `main`. Without that limit, a workflow on any branch
+   could sign its own files as the publisher.
+5. Set these repository variables, `ARTIFACT_SIGNING_ACCOUNT` last. They are
+   identifiers, not secrets:
+
+   | Variable | Value |
+   |---|---|
+   | `AZURE_CLIENT_ID` | The app registration's application (client) ID |
+   | `AZURE_TENANT_ID` | The Entra tenant ID |
+   | `AZURE_SUBSCRIPTION_ID` | The subscription holding the signing account |
+   | `ARTIFACT_SIGNING_ENDPOINT` | The account's region endpoint, such as `https://eus.codesigning.azure.net/` |
+   | `ARTIFACT_SIGNING_ACCOUNT` | The signing account's name |
+   | `ARTIFACT_SIGNING_PROFILE` | The certificate profile's name |
+
+`python3 -m ci.release pe-extract --zip <package> --dir <dir>` and `pe-replace`
+with the same arguments take the files out of a
+package and put the signed ones back, keeping every entry's Unix mode.
 
 ### The camoufox packages
 
@@ -458,7 +462,6 @@ check another release.
 | `python3 -m ci.run_native --subset browser --binary <bin>` | yes | Leaks, contexts, crashes |
 | `python3 -m ci.run_native --subset growth --binary <bin>` | yes | Memory growth; `--shard 1/2` for half |
 | `CAMOUCAT_GPU=<pci> python3 -m ci.run_native --subset gpu --binary <bin>` | yes | `headless="virtual-gpu"` on a real GPU |
-| `python3 -m ci.run_sundial --binary <bin>` | yes | The stealth grade (needs the credential) |
 | `python3 -m ci.run_real_pages --binary <bin>` | yes | [Real pages](#real-pages) under each identity OS (network, Linux) |
 | `python3 -m ci.summarize --results-dir .ci-work/results` | | The summary table |
 | `GITHUB_EVENT_NAME=schedule python3 -m ci.release target` | | What the train would promote |
@@ -483,6 +486,6 @@ checkout (`scripts/install-driver.sh camoucat <venv> -`).
 
 ## Self-tests
 
-`ci/tests/` asserts the pipeline reports honestly: redaction leaks nothing,
-skips carry reasons, shards partition exactly once, and version resolution never
-picks a suite newer than the browser. They run in the `static` job.
+`ci/tests/` asserts the pipeline reports honestly: skips carry reasons, shards
+partition exactly once, and version resolution never picks a suite newer than
+the browser. They run in the `static` job.
