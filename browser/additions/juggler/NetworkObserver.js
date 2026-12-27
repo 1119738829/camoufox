@@ -369,7 +369,11 @@ class NetworkRequest {
       // no page owns (the push connection a context's proxy carries) can
       // authenticate too.
       const proxy = this._networkObserver._targetRegistry.getProxyInfo(aChannel);
-      credentials = proxy ? {username: proxy.username, password: proxy.password} : null;
+      // The one that asks can be the proxy its context had when the request
+      // began. The new one's password is not for it.
+      const asking = aChannel.QueryInterface(Ci.nsIProxiedChannel).proxyInfo;
+      credentials = proxy && asking && proxy.host === asking.host && proxy.port === asking.port ?
+          {username: proxy.username, password: proxy.password} : null;
     } else {
       const pageNetwork = this._pageNetwork;
       if (!pageNetwork)

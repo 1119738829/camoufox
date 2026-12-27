@@ -23,8 +23,10 @@ What PASS means, for SOCKS5 and HTTP proxies:
     * each such request has the headers the page's own had, extra ones included;
     * two contexts with different credentials at one proxy keep to their own,
       the closed one's leftovers and the open one's requests at once;
-    * leftovers of page.close(), of a crashed page and of browser.close() too;
-    * a context whose proxy was changed leaves through the last one;
+    * leftovers of page.close(), of a crashed page and of browser.close() too,
+      each with a request under way at its proxy when the page ends;
+    * a context whose proxy was changed leaves through the last one, and a
+      proxy it had before is not given that one's password;
     * a container no context owns does not go out direct;
     * an address on a proxy's bypass list is still reached direct;
     * a context without a proxy still connects by itself, open and closed, also
@@ -90,7 +92,8 @@ class Wire:
     """Every request that reached a proxy, or this host's address direct."""
 
     def __init__(self, tls: ssl.SSLContext) -> None:
-        self.tls, self.seen, self.waiting, self.release = tls, [], [], asyncio.Event()
+        self.tls, self.seen, self.release = tls, [], asyncio.Event()
+        self.waiting = []  # (key, the way it came), a request that gets no answer until the release
 
     async def start(self) -> None:
         self.direct = await asyncio.start_server(
@@ -103,8 +106,8 @@ class Wire:
     def of(self, key: str) -> list:
         return [request for request in self.seen if request["path"] == f"/{key}"]
 
-    def held(self, key: str) -> int:
-        return self.waiting.count(key)
+    def held(self, key: str) -> set:
+        return {way for waiting, way in self.waiting if waiting == key}
 
     async def until(self, done) -> None:
         deadline = time.monotonic() + ARRIVE_SECONDS
@@ -125,7 +128,7 @@ class Wire:
                     kind, body = "text/javascript", WORKER
                 elif path in ("/held", "/moved"):
                     if path == "/held":
-                        self.waiting.append(query.rsplit("/", 1)[1])
+                        self.waiting.append((query.rsplit("/", 1)[1], (via, user)))
                         await self.release.wait()
                     status = "307 Temporary Redirect\r\nLocation: " + query
                 writer.write(f"HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nAccess-Control-Allow-Origin: *\r\n"
@@ -143,6 +146,10 @@ class Proxy:
 
     def __init__(self, wire: Wire, label: str) -> None:
         self.wire, self.label = wire, label
+        self.given = []  # the username and password of each HTTP request
+        self.asks = asyncio.Event()  # cleared, a request without any is not answered
+        self.asks.set()
+        self.kept_waiting = 0
 
     async def start(self) -> None:
         self.server = await asyncio.start_server(self.handle, "127.0.0.1", 0)
@@ -187,7 +194,10 @@ class Proxy:
             head = (first + await reader.readuntil(b"\r\n\r\n")).decode("latin1")
             first = b""
             if given := re.search(r"\r\nproxy-authorization: basic (\S+)", head, re.I):
+                self.given.append(base64.b64decode(given.group(1)).decode())
                 break
+            self.kept_waiting += not self.asks.is_set()
+            await self.asks.wait()
             writer.write(b"HTTP/1.1 407 Proxy Authentication Required\r\n"
                          b"Proxy-Authenticate: Basic realm=\"guard\"\r\nContent-Length: 0\r\n\r\n")
             await writer.drain()
@@ -196,13 +206,15 @@ class Proxy:
             raise ConnectionError("refused")
         writer.write(b"HTTP/1.1 200 OK\r\n\r\n")
         await writer.drain()
-        return base64.b64decode(given.group(1)).decode().split(":")[0]
-
+        return self.given[-1].split(":")[0]
 
 
 # Juggler's registry of contexts, from the browser's own scripts.
 REGISTRY = ("const registry = ChromeUtils.importESModule('resource://gre/modules/juggler/NetworkObserver.js')"
             ".NetworkObserver.instance()._targetRegistry; ")
+# Gives the newest context another proxy.
+CHANGE = ("const context = [...registry._userContextIdToBrowserContext.values()].at(-1); "
+          "context.setProxy(%s); return true;")
 # A request of a site's, in a container no context ever had.
 UNOWNED = """
 const principal = Services.scriptSecurityManager.createContentPrincipal(Services.io.newURI(%r), {userContextId: 987654});
@@ -218,6 +230,12 @@ REUSE = """
 const {ContextualIdentityService} = ChromeUtils.importESModule('moz-src:///toolkit/components/contextualidentity/ContextualIdentityService.sys.mjs');
 ContextualIdentityService._lastUserContextId--;
 return true;"""
+
+
+def proxy_settings(scheme: str, port: int, user: str, password: str) -> dict:
+    """A proxy as Juggler takes it."""
+    return {"type": {"socks5": "socks"}.get(scheme, scheme), "host": "127.0.0.1", "port": port,
+            "bypass": [], "username": user, "password": password}
 
 
 class Session:
@@ -315,6 +333,23 @@ async def ended(session: Session, wire: Wire, key: str, proxy: dict, ending: str
     await asyncio.sleep(1)
 
 
+async def changed_while_asked(session: Session, wire: Wire, first: Proxy, second: Proxy) -> tuple:
+    """What the first proxy is given when it asks for a password once the
+    context has the second one, and whether it did ask."""
+    context, page = await session.open("asked", first.settings("http", "first"))
+    first.asks.clear()
+    first.given.clear()
+    first.kept_waiting = 0
+    # A host the page has no connection for.
+    await page.evaluate("u => { fetch(u, {mode: 'no-cors'}).catch(() => 0); }", wire.targets("asked-late")[0])
+    await wire.until(lambda: first.kept_waiting)
+    await session.js(REGISTRY + CHANGE % json.dumps(proxy_settings("http", second.port, "second", "another secret")))
+    first.asks.set()
+    await asyncio.sleep(2)
+    await context.close()
+    return first.given, first.kept_waiting
+
+
 async def contended(session: Session, wire: Wire, proxy: Proxy, scheme: str) -> tuple:
     """The usernames a closed context's leftovers and an open context's
     requests gave the one proxy both use, while both were asking."""
@@ -389,22 +424,24 @@ async def main() -> int:
                 if given != "context":
                     continue
 
-                settings = {"type": {"socks5": "socks"}.get(scheme, scheme), "host": "127.0.0.1", "port": launch.port,
-                            "bypass": [], "username": "changed", "password": "secret"}
-                change = REGISTRY + (
-                    "const context = [...registry._userContextIdToBrowserContext.values()].at(-1); "
-                    f"context.setProxy({json.dumps(settings)}); return true;")
+                change = REGISTRY + CHANGE % json.dumps(proxy_settings(scheme, launch.port, "changed", "secret"))
                 await leftovers(session, f"{scheme}, a proxy that was changed", f"{scheme}-changed", "redirect", contexts,
                                 ("launch's", "changed"), lambda: session.js(change))
+
+                if scheme == "http":
+                    given_first, asked = await changed_while_asked(session, wire, own, launch)
+                    check("http, a proxy that asks for a password after the context got another: it gets none of that one's",
+                          asked and "second:another secret" not in given_first, f"asked {asked} times, given {given_first}")
 
                 for ending in ("page.close()", "a crash"):
                     key = f"{scheme}-{'page' if ending == 'page.close()' else 'crash'}"
                     await ended(session, wire, key, contexts, ending)
                     requests = wire.of(key)
                     around = [request for request in requests if request["via"] == "direct"]
-                    arrives = ending == "a crash" or routes(requests) == {via}
+                    # What a killed process had not handed over is lost.
+                    arrives = wire.held(key) == {via} and (ending == "a crash" or routes(requests) == {via})
                     check(f"{scheme}, after {ending}: nothing goes around the proxy",
-                          arrives and not around and not session.resolved(key), (routes(requests), session.resolved(key)))
+                          arrives and not around and not session.resolved(key), (wire.held(key), routes(requests), session.resolved(key)))
 
                 closed, opened = await contended(session, wire, own, scheme)
                 check(f"{scheme}, two usernames at one proxy: each context keeps its own",
@@ -440,9 +477,10 @@ async def main() -> int:
                 await session.browser.close()
                 wire.release.set()
                 await asyncio.sleep(2)
+                held = {(f"{given}'s", given)}
                 check(f"{scheme}, proxy on {given}, after browser.close(): nothing goes around the proxy",
-                      "direct" not in {via for via, _ in routes(wire.of(key))} and not session.resolved(key),
-                      (routes(wire.of(key)), session.resolved(key)))
+                      wire.held(key) == held and "direct" not in {via for via, _ in routes(wire.of(key))} and not session.resolved(key),
+                      (wire.held(key), routes(wire.of(key)), session.resolved(key)))
 
     async with Session(wire, {}) as session:
         for how in LEAVE:
