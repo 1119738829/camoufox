@@ -10,13 +10,20 @@ from a script in the page's process, which outlives the page, and a command
 without its answer was run again for the next page. A key for a frame that was
 removed failed as well.
 
+A page that refuses the paste gets the text typed key by key instead, with
+keys that overlap as a person's do. That typing has to end with the page too.
+
 Here the page itself reloads, moves on, or takes its frame away, on one of the
 very keys it is sent. What PASS means, for every key and every change:
 
-    * the call returns, and without an error;
+    * the call returns, and without an error; for typed text, long before the
+      rest of it could have been typed;
     * the next document is given no key press and no text: they went with the
       one before it;
     * what is typed next arrives there as typed, with no modifier held.
+
+And a typed text that nothing cuts short arrives whole and in order, with
+every key that went down come up again.
 
     python browser/tests/playwright/patches/driven-keys-page-change.py
 """
@@ -31,7 +38,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from helpers import resolve_binary  # noqa: E402
 
-ANSWER_SECONDS = 15
+ANSWER_SECONDS = 30
+# Refused as a paste by the page below, so typed. Its 1000 digits take over
+# ANSWER_SECONDS on any machine, at 60 ms or more from key to key (keyInterval).
+LONG_TEXT = "typed By hand " + "0123456789" * 100
+WHOLE_TEXT = "typed By Hand: all 100% of it, é嗨!"
 # Each document notes the keys it hears where the driver can read them. The
 # first one, or the one in the frame, makes the change on the event it is told
 # of; the next one is the page that must be left alone. A page that moves on goes
@@ -39,6 +50,7 @@ ANSWER_SECONDS = 15
 PAGE = """<!doctype html><title>%NAME%</title><input id="field" style="width:400px;height:40px">
 <script>
   const heard = [], told = new URLSearchParams(location.search), first = told.has('on') && !sessionStorage.changed;
+  const down = new Set();  // 'rollover' is a character's key going down while another's is still down
   document.documentElement.dataset.heard = '[]';
   if (location.pathname === '/next' || sessionStorage.changed)
     document.documentElement.dataset.next = 1;
@@ -46,7 +58,11 @@ PAGE = """<!doctype html><title>%NAME%</title><input id="field" style="width:400
     addEventListener(type, e => {
       heard.push([type, e.key || '', !!e.shiftKey, !!e.ctrlKey, !!e.metaKey]);
       document.documentElement.dataset.heard = JSON.stringify(heard);
-      if (!first || sessionStorage.changed || told.get('on') !== type + (e.key || ''))
+      const rollover = type === 'keydown' && e.key.length === 1 && down.size > 0;
+      if (type === 'keydown' && e.key.length === 1) down.add(e.code);
+      if (type === 'keyup') down.delete(e.code);
+      if (!first || sessionStorage.changed ||
+          !(told.get('on') === type + (e.key || '') || (rollover && told.get('on') === 'rollover')))
         return;
       const how = told.get('change');
       if (how !== 'remove')
@@ -56,6 +72,9 @@ PAGE = """<!doctype html><title>%NAME%</title><input id="field" style="width:400
       if (how === 'other site') location.href = told.get('other');
       if (how === 'remove') parent.postMessage('remove', '*');
     }, true);
+  addEventListener('paste', e => {
+    if (e.clipboardData.getData('text').startsWith('typed')) e.preventDefault();
+  });
   addEventListener('pagehide', e => { sessionStorage.kept = e.persisted; });
   document.getElementById('field').focus();
 </script>"""
@@ -92,6 +111,8 @@ PASTE = ("a paste", lambda page: page.keyboard.insert_text("secret"),
          ("keydownControl", "keydownv", "input", "keyupv", "keyupControl"))
 CAPITAL = ("a capital", lambda page: page.keyboard.press("H"),
            ("keydownShift", "keydownH", "keyupH", "keyupShift"))
+TYPED = ("typed text", lambda page: page.keyboard.insert_text(LONG_TEXT),
+         ("input", "rollover", "keydownShift", "keydownB", "keyupB"))
 
 
 async def change_under(browser, port: int, action, event: str, change: str, framed: str) -> list:
@@ -138,6 +159,29 @@ async def change_under(browser, port: int, action, event: str, change: str, fram
     return wrong
 
 
+async def whole_text(browser, port: int) -> list:
+    """What was wrong with a typed text that nothing cut short."""
+    context = await browser.new_context()
+    page = await context.new_page()
+    wrong = []
+    try:
+        await page.goto(f"http://127.0.0.1:{port}/first")
+        await page.keyboard.insert_text(WHOLE_TEXT)
+        heard, text = await page.evaluate(
+            "[document.documentElement.dataset.heard, document.getElementById('field').value]")
+        if text != WHOLE_TEXT:
+            wrong.append(f"the field holds {text!r}")
+        keys = json.loads(heard)
+        # An input method's key ("Process": é, 嗨) comes up twice, so it is left out.
+        downs, ups = (sorted(key[1] for key in keys if key[0] == kind and key[1] != "Process")
+                      for kind in ("keydown", "keyup"))
+        if downs != ups or "B" not in downs:
+            wrong.append(f"the keys that went down are {downs}, and those that came up {ups}")
+    finally:
+        await context.close()
+    return wrong
+
+
 async def main() -> int:
     from camoucat.async_api import AsyncCamoucat
 
@@ -147,7 +191,12 @@ async def main() -> int:
     failed = total = 0
     async with AsyncCamoucat(headless=True, os="linux", executable_path=str(resolve_binary()),
                              geoip=False, i_know_what_im_doing=True) as browser:
-        for name, action, events in (PASTE, CAPITAL):
+        wrong = await whole_text(browser, port)
+        total += 1
+        failed += bool(wrong)
+        print(f"  {'FAIL' if wrong else 'PASS'}  typed text, nothing changes" + "".join(
+            f"\n          {w}" for w in wrong), flush=True)
+        for name, action, events in (PASTE, CAPITAL, TYPED):
             for event in events:
                 for change, framed in (("reload", ""), ("same site", ""), ("other site", ""),
                                        ("remove", "same site"), ("remove", "other site")):
@@ -159,7 +208,7 @@ async def main() -> int:
                     print(f"  {'FAIL' if wrong else 'PASS'}  {name}, {what} on {event}" + "".join(
                         f"\n          {w}" for w in wrong), flush=True)
     server.shutdown()
-    print(f"\n{total - failed}/{total} changes passed")
+    print(f"\n{total - failed}/{total} checks passed")
     return 1 if failed else 0
 
 
