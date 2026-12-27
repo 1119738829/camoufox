@@ -222,25 +222,6 @@ Camoucat is intended to be used with rotating proxies (preferably residential IP
   </tr>
   <tr>
     <td width="25%" align="center" valign="middle">
-      <a href="https://www.thordata.com/?ls=dcx&lk=dcx" target="_blank">
-        <img width="380" alt="Thordata" src="https://github.com/user-attachments/assets/0476bd5a-0063-4c31-8dc2-d3f982d58e6c"/>
-      </a>
-    </td>
-    <td valign="middle">
-      <b>Camoucat × Thordata</b><br>
-      <b>Real Residential IPs and Web Data APIs for AI Agents and Automation</b><br>
-      Power your Camoucat workflows with <strong>100M+ residential IPs across 190+ countries</strong>. Use precise geo and network targeting to run scraping, testing, and browser automation from the locations you need.<br>
-      • 🔄 <strong>Rotating and sticky sessions</strong><br>
-      • ⚡ <strong>Unlimited concurrent sessions</strong> for large-scale crawling<br>
-      • 🌍 <strong>Location and network targeting</strong> for reliable regional access<br>
-      • 🖥️ <strong>Web Data APIs:</strong> Use Webpage for rendered page access, Web Scraper API for structured extraction, or SERP API for real-time search results<br>
-      <b>Exclusive offer for Camoucat users<br>
-      Get free trial traffic after signup and use code <strong><code>CAMOUFOX</code></strong> for <strong>10% off</strong>.<br>
-      <strong><a href="https://www.thordata.com/?ls=dcx&lk=dcx" target="_blank">Start your free trial with Thordata →</a></strong>
-    </td>
-  </tr>
-  <tr>
-    <td width="25%" align="center" valign="middle">
       <a href="https://www.webshare.io/" target="_blank">
         <img width="380" alt="Webshare" src="https://github.com/user-attachments/assets/b2af0630-bfa9-4f59-a074-d2162a2c8913"/>
       </a>
@@ -248,23 +229,6 @@ Camoucat is intended to be used with rotating proxies (preferably residential IP
     <td valign="middle">
       <strong><a href="https://www.webshare.io/">Webshare</a></strong> gives you instant access to a proxy pool of 80M+ ethically-sourced IPs across 195+ countries, with rotating residential, static ISP, and datacenter options plus a full API. It includes a 100+ Gbps backbone, country/city/state/ZIP/ASN-level targeting, and requires no credit card to start.<br>
       🏷️ Get <strong>20% OFF your first purchase</strong> with promo code <strong><code>CAMOUFOX20</code></strong>
-  </tr>
-  <tr>
-    <td width="25%" align="center" valign="middle">
-      <a href="https://okkproxy.com/?utm_source=camoufox&utm_medium=camoufox&ref=camoufox" target="_blank">
-        <img width="380" alt="OkkProxy" src="https://github.com/user-attachments/assets/15df1ca6-bd84-4eee-9ed3-963bf343a021"/>
-      </a>
-    </td>
-    <td valign="middle">
-      👉 <strong><a href="https://okkproxy.com/?utm_source=camoufox&utm_medium=camoufox&ref=camoufox">Get Started with OkkProxy</a></strong><br>
-      🚀 <strong>🔥 Static ISP Proxy Deals</strong><br>
-      • Broadcast IP — from $1.50/IP<br>
-      • Premium Native IP — from $4.50/IP<br>
-      🔥 <strong>Unlimited Residential Proxies — from $58/day</strong><br>
-      <strong>🎁 Use PAY2 for 10% OFF all recharges!</strong><br>
-      Also available: Rotating Residential and Mobile Proxies.<br>
-      👉 <a href="https://okkproxy.com/?utm_source=camoufox&utm_medium=camoufox&ref=camoufox">Visit OkkProxy<a>
-    </td>
   </tr>
   <tr>
     <td width="25%" align="center" valign="middle">
