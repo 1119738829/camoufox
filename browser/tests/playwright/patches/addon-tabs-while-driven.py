@@ -34,6 +34,12 @@ times at once:
 
   - it gets one options page.
 
+The about:addons of a window that is closing still answers when Firefox looks
+for an open one, and is then used: the call opens nothing. The last add-on asks
+as such a window closes, in front or behind another:
+
+  - its next call opens the options page.
+
     python browser/tests/playwright/patches/addon-tabs-while-driven.py
 """
 
@@ -48,7 +54,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from helpers import resolve_binary  # noqa: E402
+from helpers import Marionette, free_port, marionette_args, marionette_env, resolve_binary  # noqa: E402
 
 CLICKS, BUSY_CLICKS, PAGES = 300, 15, 25
 SLOWEST_S = 3
@@ -92,6 +98,45 @@ AT_ONCE = """setTimeout(async () => {
   const tabs = (await browser.tabs.query({})).filter(tab => /options.html|about:addons/.test(tab.url));
   fetch('%s' + 'tabs?' + tabs.length).catch(() => {});
 }, 3000);"""
+# Asks in the same turn of the event loop as the window closes. Returns whether
+# a call after that opens the page.
+AS_A_WINDOW_CLOSES = """
+const {ExtensionParent} = ChromeUtils.importESModule('resource://gre/modules/ExtensionParent.sys.mjs');
+const {setTimeout} = ChromeUtils.importESModule('resource://gre/modules/Timer.sys.mjs');
+const extension = WebExtensionPolicy.getByID('tab-opener@camoucat.test').extension;
+const url = %r === 'tab' ? extension.optionsPageProperties.page : 'about:addons';
+const openOptionsPage = () => ExtensionParent.apiManager.global.openOptionsPage(extension).catch(() => {});
+const shown = win => win.gBrowser?.browsers.some(browser => browser.currentURI.spec === url);
+const answers = () => {
+  let answered = false;
+  const observer = () => { answered = true; };
+  Services.obs.addObserver(observer, 'EM-pong');
+  Services.obs.notifyObservers(null, 'EM-ping');
+  Services.obs.removeObserver(observer, 'EM-pong');
+  return answered;
+};
+const until = async done => {
+  for (const end = Date.now() + %d * 1000; !done() && Date.now() < end;) await new Promise(next => setTimeout(next, 20));
+  return !!done();
+};
+return (async () => {
+  const front = Services.wm.getMostRecentWindow('navigator:browser');
+  const closing = front.OpenBrowserWindow();
+  if (!await until(() => closing.gBrowserInit?.delayedStartupFinished)) return 'the window did not start';
+  closing.gBrowser.selectedTab = closing.gBrowser.addTrustedTab(url);
+  if (!await until(() => url === 'about:addons' ? answers() : shown(closing))) return 'the page did not load';
+  if (%s) front.focus();
+  const top = %s ? front : closing;
+  if (!await until(() => Services.wm.getMostRecentWindow('navigator:browser') === top)) return 'the wrong window is in front';
+  // With its last tab, as the add-on closes it: the page outlives this turn.
+  while (closing.gBrowser.tabs.length > 1) closing.gBrowser.removeTab(closing.gBrowser.tabs[0]);
+  closing.gBrowser.removeTab(closing.gBrowser.selectedTab);
+  if (!closing.closed || url === 'about:addons' && !answers()) return 'the window is not just closing';
+  openOptionsPage();
+  await until(() => shown(front));
+  openOptionsPage();
+  return await until(() => shown(front)) ? '' : 'no options page opens any more';
+})();"""
 PAGE = b"""<!doctype html><title>page</title><body style="margin:0;height:900px"><script>
 document.documentElement.dataset.clicks = 0;
 addEventListener('click', () => document.documentElement.dataset.clicks++, true);
@@ -161,11 +206,11 @@ async def clicks_beside(browser, url: str, clicks: int) -> tuple:
     return clicked, lost
 
 
-async def beside_bursts(url: str) -> tuple:
+async def busy_clicks_beside(background: str, url: str) -> tuple:
     from camoucat.async_api import AsyncCamoucat
 
     with tempfile.TemporaryDirectory() as addon:
-        add_on(Path(addon), BURSTS % (url, START_S * 1000), permissions=["tabs", "<all_urls>"])
+        add_on(Path(addon), background % (url, START_S * 1000), permissions=["tabs", "<all_urls>"])
         async with AsyncCamoucat(headless=True, os="linux", executable_path=str(resolve_binary()), geoip=False,
                                  addons=[addon], allow_addon_new_tab=True, i_know_what_im_doing=True) as browser:
             return await clicks_beside(browser, url + "busy", BUSY_CLICKS)
@@ -186,6 +231,30 @@ async def at_once(url: str, in_tab: bool) -> list:
             while Handler.tabs is None and time.monotonic() < deadline:
                 await asyncio.sleep(0.1)
     return [] if Handler.tabs == 1 else [f"{CALLS} calls opened {Handler.tabs}"]
+
+
+async def as_a_window_closes(in_tab: bool, behind: bool) -> list:
+    """What went wrong with a call made as a window with the options page closes."""
+    from camoucat.async_api import AsyncCamoucat
+
+    def ask(port: int) -> str:
+        marionette = Marionette(port)
+        try:
+            return marionette.js(AS_A_WINDOW_CLOSES % (
+                "tab" if in_tab else "about:addons", NEW_PAGE_S, *[json.dumps(behind)] * 2))
+        finally:
+            marionette.close()
+
+    port = free_port()
+    with tempfile.TemporaryDirectory() as addon:
+        add_on(Path(addon), "", options_ui={"page": "options.html", "open_in_tab": in_tab})
+        async with AsyncCamoucat(headless=True, os="linux", executable_path=str(resolve_binary()), geoip=False,
+                                 addons=[addon], allow_addon_new_tab=True, i_know_what_im_doing=True,
+                                 args=marionette_args(), env=marionette_env(),
+                                 firefox_user_prefs={"marionette.port": port}) as browser:
+            await browser.new_page()
+            said = await asyncio.to_thread(ask, port)
+    return [said] if said else []
 
 
 async def beside_options(url: str, in_tab: bool) -> list:
@@ -268,13 +337,17 @@ async def main() -> int:
             if not Handler.opened:
                 refused.append("the add-on opened no tab")
             checks.append((f"new_page() works, {PAGES - len(refused)} of {PAGES}", refused))
-    clicked, lost = await beside_bursts(url)
+    clicked, lost = await busy_clicks_beside(BURSTS, url)
     checks.append((f"a click reaches a busy page under bursts of tabs, {clicked - len(lost)} of {clicked}", lost))
     for in_tab in (True, False):
         wrong = await beside_options(url, in_tab)
         checks.append((f"new_page() works beside an options page {'in a tab' if in_tab else 'in about:addons'}", wrong))
         wrong = await at_once(url, in_tab)
         checks.append((f"{CALLS} calls at once open one options page {'in a tab' if in_tab else 'in about:addons'}", wrong))
+        for behind in (False, True):
+            wrong = await as_a_window_closes(in_tab, behind)
+            checks.append((f"an options page {'in a tab' if in_tab else 'in about:addons'} opens after a window with it closed, "
+                           f"{'behind another' if behind else 'in front'}", wrong))
     for what, wrong in checks:
         print(f"  {'FAIL' if wrong else 'PASS'}  {what}" + (f": {wrong[:3]}" if wrong else ""))
     failed = sum(bool(wrong) for _, wrong in checks)

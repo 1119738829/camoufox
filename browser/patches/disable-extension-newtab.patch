@@ -1,5 +1,5 @@
 diff --git a/browser/components/extensions/parent/ext-browser.js b/browser/components/extensions/parent/ext-browser.js
-index 6dec797..ce60be7 100644
+index 6dec797..a7e84ca 100644
 --- a/browser/components/extensions/parent/ext-browser.js
 +++ b/browser/components/extensions/parent/ext-browser.js
 @@ -66,8 +66,37 @@ extensions.on("page-shutdown", (type, context) => {
@@ -20,12 +20,12 @@ index 6dec797..ce60be7 100644
 +  "Camoucat: addons open no tabs in a driven browser unless allowAddonNewtab is set.";
 +
 +// Camoucat: the front window, once it has started. Firefox opens the page in
-+// one that is still starting: the driver's next page.
++// one that is still starting, the driver's next page, or already closed.
 +const startedTopWindow = async () => {
 +  let window;
 +  while (
 +    (window = windowTracker.topWindow) &&
-+    !window.gBrowserInit?.delayedStartupFinished
++    (window.closed || !window.gBrowserInit?.delayedStartupFinished)
 +  ) {
 +    const { promise, resolve } = Promise.withResolvers();
 +    const topic = "browser-delayed-startup-finished";
@@ -42,7 +42,7 @@ index 6dec797..ce60be7 100644
    if (!window) {
      return Promise.reject({ message: "No browser window available" });
    }
-@@ -95,6 +124,59 @@ global.openOptionsPage = extension => {
+@@ -95,6 +124,68 @@ global.openOptionsPage = extension => {
    return window.BrowserAddonUI.openAddonsMgr(viewId);
  };
  
@@ -69,9 +69,10 @@ index 6dec797..ce60be7 100644
 +  opening = {};
 +  optionsPagesOpening.set(extension, opening);
 +  opening.opened = (async () => {
++    const options = extension.optionsPageProperties;
++    let window;
 +    try {
-+      const window = await startedTopWindow();
-+      const options = extension.optionsPageProperties;
++      window = await startedTopWindow();
 +      const url = options?.open_in_tab ? options.page : "about:addons";
 +      if (window && options && !window.switchToTabHavingURI(url, false)) {
 +        opening.window = window;
@@ -80,10 +81,18 @@ index 6dec797..ce60be7 100644
 +        });
 +        window.gBrowser.selectedTab = opening.tab;
 +      }
-+      return openOptionsPageIn(window, extension);
 +    } finally {
 +      if (!opening.tab) {
 +        optionsPagesOpening.delete(extension);
++      }
++    }
++    try {
++      return await openOptionsPageIn(window, extension);
++    } finally {
++      // The about:addons of a window that is closing still answers Firefox,
++      // which then loads none into the tab.
++      if (opening.tab && !options.open_in_tab && isOpening(opening)) {
++        window.gBrowser.removeTab(opening.tab);
 +      }
 +    }
 +  })();
