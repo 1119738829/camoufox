@@ -208,13 +208,19 @@ class NetworkRequest {
     // necko adds in OnBeforeConnect. Resuming an intercepted request rebuilds the channel and
     // loses this order, so it is put back from here.
     this._originalHeaderOrder = requestHeaders(httpChannel).map(header => header.name.toLowerCase());
-    if (this._overriddenHeadersForRedirect)
-      overrideRequestHeaders(httpChannel, this._overriddenHeadersForRedirect, this._originalHeaderOrder);
-    else if (this._pageNetwork)
-      appendExtraHTTPHeaders(httpChannel, this._pageNetwork.combinedExtraHTTPHeaders());
-    else if (browsingContext)
-      // Camoucat: a page's last beacon can come once the page is gone.
-      appendExtraHTTPHeaders(httpChannel, this._networkObserver._targetRegistry.extraHTTPHeadersForContainer(loadInfo.originAttributes.userContextId));
+    let clientHeaders = this._overriddenHeadersForRedirect;
+    if (clientHeaders) {
+      overrideRequestHeaders(httpChannel, clientHeaders, this._originalHeaderOrder);
+    } else {
+      if (this._pageNetwork)
+        clientHeaders = this._pageNetwork.combinedExtraHTTPHeaders();
+      else if (browsingContext)
+        // Camoucat: a page's last beacon can come once the page is gone.
+        clientHeaders = this._networkObserver._targetRegistry.extraHTTPHeadersForContainer(loadInfo.originAttributes.userContextId);
+      appendExtraHTTPHeaders(httpChannel, clientHeaders);
+    }
+    // The client's own Proxy-Authorization, if it set one. Any other value is necko's.
+    this._clientProxyAuthorization = proxyAuthorization(clientHeaders);
 
     this._responseBodyChunks = [];
 
@@ -281,7 +287,7 @@ class NetworkRequest {
   }
 
   // Instrumentation called by NetworkObserver.
-  _onInternalRedirect(newChannel) {
+  _onInternalRedirect(newChannel, flags) {
     // Intercepted requests produce "internal redirects" - this is both for our own
     // interception and service workers.
     // An internal redirect does not necessarily have the same channelId,
@@ -290,6 +296,12 @@ class NetworkRequest {
     this._networkObserver._channelToRequest.delete(this.httpChannel);
     this.httpChannel = newChannel;
     this._networkObserver._channelToRequest.set(this.httpChannel, this);
+    // Camoucat: Necko sets this for the new channel in BeginConnect; an auth retry already
+    // carries its answer.
+    if (!(flags & Ci.nsIChannelEventSink.REDIRECT_AUTH_RETRY)) {
+      const clientValue = this._expectingResumedRequest?.headers ? '' : this._clientProxyAuthorization || '';
+      newChannel.setRequestHeader('Proxy-Authorization', clientValue, false /* merge */);
+    }
   }
 
   // Instrumentation called by NetworkObserver.
@@ -304,6 +316,7 @@ class NetworkRequest {
 
     const extraHTTPHeaders = this._pageNetwork ? this._pageNetwork.combinedExtraHTTPHeaders() : [];
     if (headers) {
+      this._clientProxyAuthorization = proxyAuthorization(headers);
       overrideRequestHeaders(this.httpChannel, headers, this._originalHeaderOrder);
     } else {
       appendExtraHTTPHeaders(this.httpChannel, extraHTTPHeaders);
@@ -605,7 +618,9 @@ class NetworkRequest {
       requestId: this.requestId,
       redirectedFrom: this.redirectedFromId,
       postData: readRequestPostData(this.httpChannel),
-      headers: requestHeaders(this.httpChannel),
+      // Report the page's request: hop-by-hop proxy headers are necko's.
+      headers: requestHeaders(this.httpChannel).filter(({ name, value }) =>
+          name.toLowerCase() !== 'proxy-authorization' || value === this._clientProxyAuthorization),
       method: this.httpChannel.requestMethod,
       navigationId: this.navigationId,
       cause: causeTypeToString(causeType),
@@ -822,7 +837,7 @@ export class NetworkObserver {
     const request = this._channelToRequest.get(oldHttpChannel);
     if (flags & Ci.nsIChannelEventSink.REDIRECT_INTERNAL) {
       if (request)
-        request._onInternalRedirect(newHttpChannel);
+        request._onInternalRedirect(newHttpChannel, flags);
     } else if (flags & Ci.nsIChannelEventSink.REDIRECT_STS_UPGRADE) {
       if (request) {
         // This is an internal HSTS upgrade. The original http request is canceled, and a new
@@ -951,6 +966,10 @@ function requestHeaders(httpChannel) {
   return headers;
 }
 
+function proxyAuthorization(headers) {
+  return headers?.findLast(({ name }) => name.toLowerCase() === 'proxy-authorization')?.value.trim();
+}
+
 function clearRequestHeaders(httpChannel) {
   for (const header of requestHeaders(httpChannel)) {
     // We cannot remove the "host" header.
@@ -983,9 +1002,10 @@ function overrideRequestHeaders(httpChannel, headers, originalOrder) {
     if (wanted.has(name)) {
       merged.push(wanted.get(name));
       wanted.delete(name);
-    } else if (name === 'cookie') {
+    } else if (name === 'cookie' || name === 'proxy-authorization') {
       // Keep the "cookie" header. If there is an override, it will be set anyway.
       // Otherwise, we may delete a cookie that was set for a redirect.
+      // Necko's "proxy-authorization" stays too: without it the proxy answers 407 first.
       merged.push(header);
     }
   }

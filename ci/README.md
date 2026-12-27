@@ -216,7 +216,12 @@ world, so anything the page itself does never reaches it. In the sync API no
 timeout can stop such a hang cleanly. Those modules are listed in
 `ISOLATION_HANGS` in `ci/run_playwright.py` and run directly in the main world,
 counted as fallbacks. The `route_web_socket` gap is real for users too:
-[#775](https://github.com/daijro/camoucat/issues/775).
+[#775](https://github.com/daijro/camoucat/issues/775). Interim: under isolation
+`route_web_socket()` now raises a clear protocol error instead of silently
+doing nothing (guard `route-web-socket-isolated`); the upstream tests above
+still belong in `ISOLATION_HANGS`, because they assert working routing and so
+still need the main world to pass. Full isolation-compatible interception
+remains future work under [#775](https://github.com/daijro/camoucat/issues/775).
 
 ### The skiplist
 
@@ -365,6 +370,7 @@ dispatch on main ─► ubo ─► tests ─► plan ─► build-browser ─►
 | uBlock Origin | Every browser package bundles the uBO release pinned in [`browser/scripts/data/ubo.json`](../browser/scripts/data/ubo.json) under `addons/UBO/` ([`browser/scripts/fetch-ubo.py`](../browser/scripts/fetch-ubo.py)), and the drivers load it from there. A cut reads the pin once, in the `ubo` job before `tests`, and hands it to the tests and every build, so the browser ships the uBO it was tested with. A bump is a reviewed commit (`fetch-ubo.py newest` prints the candidate). Its `manifest.json` (`ubo`) and release notes name it. A reused browser keeps the uBO it was built with. |
 | Builds are attested | `gh attestation verify <file> --repo daijro/camoucat` |
 | Windows builds are signed | Once [set up](#signing), `sign-windows` Authenticode-signs every unsigned `.exe` and `.dll` in the Windows packages before they are published, and fails the release if any file is left without a valid signature. |
+| The Windows package starts on Windows | `windows-guards` unpacks the package, signed if signing is set up, on a Windows runner and runs `windows-service-gpu-process.py`: the GPU process starts, sandboxed, with no desktop, and WebGL outlives it. The runner has no GPU, so GPU drawing stays unproven there. Publishing does not wait for it. |
 | The pairing | `build-library` stamps the browser release built from the same sources into both copies of `browser-pin.json` and the wrapper versions into both manifests (`ci.release stamp --browser-tag <tag> --py-version <v> --npm-version <v>`), builds the wheel, sdist and npm tarball once, and checks that each installs and exposes the pin. To test a branch against a browser release, `ci.release stamp --browser-tag <tag>` without versions writes the pin into the installed packages, as `fetch-browser` does. |
 | What publishes a wrapper | `ci.release lib-plan` publishes when anything the wrapper ships changed (`packages/camoucat/`, or the browser), each registry only if its package differs from the newest one there (`lib-diff`). It refuses a wrapper while `ci/driver-ref` is set or the pinned `camoucore` is missing from PyPI or npm: a stable tag fails, a prerelease publishes the browser alone. |
 | Promotion | Refused unless the tag is a browser release, its commit is on `main`, and `All tests passed` succeeded on it. The release becomes stable and latest without a rebuild. |
@@ -466,6 +472,7 @@ check another release.
 | `<venv>/bin/python ci/check_wrapper.py [--launcher camoufox] [--npm-dir DIR]` | | An installed wrapper is camoucore's launcher (run outside the checkout) |
 | `python3 -m ci.check_no_driver` | | No launcher code in this repository, and no import of an unaliased `camoucat.<module>` |
 | `python3 -m ci.check_driver_ref --on-main` | | `ci/driver-ref` is empty or a full camoucore commit, as `main` requires |
+| `python3 browser/scripts/upgrade_check.py [version]` | | Which patches would not apply to another Firefox ([upgrade step](../docs/patch-upgrading-guide.md#step-1-bump-the-version-and-find-the-broken-patches)); [`upgrade-check.yml`](../.github/workflows/upgrade-check.yml) runs it weekly |
 | `python3 browser/scripts/fetch-ubo.py resolve` | | The uBlock Origin release a cut would bundle |
 | `make -C browser stage-ubo` | | Bundle it into your build tree's `dist/bin`, as packaging does |
 | `python3 -m pytest ci/tests -q` | | The pipeline's own tests |

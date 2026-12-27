@@ -675,6 +675,35 @@ def test_per_frame_state_reset_on_navigation_is_also_released_on_dispose():
     )
 
 
+def test_network_patch_leaves_plain_http_its_own_accept_encoding():
+    # Firefox keeps three lists: plain http ("gzip, deflate"), https and
+    # dictionary. headers.Accept-Encoding stands for the https one, so plain
+    # http must not take it (it would claim br and zstd over http://).
+    patch = (BROWSER / "patches" / "network-patches.patch").read_text(encoding="utf-8")
+    override = patch.index('MaskConfig::GetString("headers.Accept-Encoding")')
+    condition = patch.index("value && (isSecure || isDictionary)", override)
+    assign = patch.index("encodingOverride.Assign", override)
+    assert condition < assign, "the Accept-Encoding override must skip the plain-http list"
+
+
+def test_network_patch_clears_the_accept_language_dirty_flag_on_override():
+    patch = (BROWSER / "patches" / "network-patches.patch").read_text(encoding="utf-8")
+    override = patch.index('MaskConfig::GetString("headers.Accept-Language")')
+    dirty_flag = patch.index("mAcceptLanguagesIsDirty = false;")
+    assert dirty_flag < override, (
+        "The Accept-Language override returns early; clear the dirty flag before it does."
+    )
+
+
+def test_locale_override_reads_config_once_into_stable_storage():
+    # One function-local static, initialised once (thread-safe in C++11): the
+    # old static std::string was reassigned on every call, so a caller on
+    # another thread could hold c_str() of a string being rewritten.
+    patch = (BROWSER / "patches" / "locale-spoofing.patch").read_text(encoding="utf-8")
+    assert "static std::string locale;" not in patch
+    assert "static const std::optional<std::string> sLocale" in patch
+
+
 def test_network_patch_reads_the_spoofed_user_agent_once():
     patch = (BROWSER / "patches" / "network-patches.patch").read_text(encoding="utf-8")
     assert "static const nsCString* MaskedUserAgent()" in patch
@@ -729,6 +758,59 @@ def test_spoofed_voices_complete_without_a_config_switch():
     assert "fakeCompletion" not in patch and "DispatchError(0, 0)" not in patch, (
         explain("spoofed-voices-speak")
     )
+
+
+def test_media_codec_spoofing_answers_decoding_info():
+    """decodingInfo() must agree with canPlayType() under media:spoof_codecs (#895).
+
+    The browser guard (media-codec-decoding-info.py) cannot prove this on a
+    host with a system H.264 decoder: there the real decoder answers first
+    and the guard passes with the hook gone. This check holds the hook in
+    media-codec-spoofing.patch itself, so neutering it fails everywhere.
+    """
+    patch = (BROWSER / "patches" / "media-codec-spoofing.patch").read_text(encoding="utf-8")
+    why = "decodingInfo() must answer from media:spoof_codecs like canPlayType() does (#895)"
+    # The support layer decodingInfo() actually asks: PDMFactorySupport's
+    # synchronous and asynchronous queries, plus the strict decoder probe
+    # that replaces the async answer while the codec-support cache is off
+    # (its StaticPrefList default). All three fall back to the one scoped
+    # answer, defined in PDMFactorySupport.cpp.
+    for target in (
+        "dom/media/platforms/PDMFactorySupport.cpp",
+        "dom/media/platforms/PDMFactorySupport.h",
+        "dom/media/platforms/PDMFactory.cpp",
+        "dom/media/platforms/moz.build",
+    ):
+        assert f"diff --git a/{target} b/{target}" in patch, f"the patch does not hook {target}: {why}"
+    definition = patch.index("media::DecodeSupportSet PDMFactorySupport::SpoofedDecodeSupport(")
+    assert 'MaskConfig::GetBool("media:spoof_codecs")' in patch[definition:definition + 2000], why
+    for mime in ('"video/avc"', '"video/hevc"', '"audio/mp4a-latm"'):
+        assert mime in patch, f"{mime} dropped from the spoofed codec scope: {why}"
+    assert "DecodeSupport::SoftwareDecode" in patch, why
+    # Fallback only: the real answer is computed (and kept) before the
+    # spoofed one is consulted, in the synchronous query. Bound the search
+    # to this method's body: searching to the end of the patch would still
+    # match a later fallback if this one were removed.
+    is_supported = patch.index("media::DecodeSupportSet PDMFactorySupport::IsSupported(")
+    is_supported_body = patch[
+        is_supported : patch.index("PDMFactorySupport::IsSupportedAsync(", is_supported)
+    ]
+    assert "SpoofedDecodeSupport(" in is_supported_body, why
+    # The asynchronous query carries the same fallback in its Map callback.
+    # Bound the search to this method's body, ending at the shared
+    # SpoofedDecodeSupport definition, so removing this fallback fails here.
+    is_supported_async = patch.index("PDMFactorySupport::IsSupportedAsync(")
+    is_supported_async_body = patch[is_supported_async:definition]
+    assert "SpoofedDecodeSupport(" in is_supported_async_body, why
+    # The strict probe (cache off) consults the same scoped answer; its body
+    # ends at the next file's diff header.
+    strict = patch.index("PDMFactory::StrictSupportsAsync(")
+    strict_body = patch[strict : patch.index("diff --git ", strict)]
+    assert "SpoofedDecodeSupport(" in strict_body, why
+    # The browser guard that exercises the built browser is registered.
+    guards = (REPO_ROOT / "ci" / "run_patch_guards.py").read_text(encoding="utf-8")
+    assert '"media-codec-decoding-info"' in guards, why
+    assert (BROWSER / "tests" / "playwright" / "patches" / "media-codec-decoding-info.py").exists(), why
 
 
 def _live_properties() -> set:
