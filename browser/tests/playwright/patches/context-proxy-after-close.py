@@ -27,6 +27,8 @@ What PASS means, for SOCKS5 and HTTP proxies:
       each with a request under way at its proxy when the page ends;
     * a context whose proxy was changed leaves through the last one, and a
       proxy it had before is not given that one's password;
+    * a popup's first request too, from a popup in a window or in a tab, also
+      when its context closes 0 to 180 ms after the click that opens it;
     * a container no context owns does not go out direct;
     * an address on a proxy's bypass list is still reached direct;
     * a context without a proxy still connects by itself, open and closed, also
@@ -55,6 +57,7 @@ ZONE = "after-close.test"
 ADDRESS = own_address()
 ARRIVE_SECONDS = 20
 CONTENDED = 40
+POPUPS = 10
 # A closing page can be stopped between its two beacons, having sent one.
 ATTEMPTS = 5
 CONTEXT_UA = "Mozilla/5.0 (X11; Linux x86_64; rv:158.0) Gecko/20100101 Firefox/158.0"
@@ -333,6 +336,29 @@ async def ended(session: Session, wire: Wire, key: str, proxy: dict, ending: str
     await asyncio.sleep(1)
 
 
+async def popups(session: Session, wire: Wire, key: str, proxy: dict, features: str, closing: bool) -> tuple:
+    """How many popups' first requests came, all of them, and the names
+    resolved here. With closing, the context closes as its popup opens."""
+    came, requests, resolved = 0, [], []
+    for i in range(POPUPS):
+        name = f"{key}-{i}"
+        context, page = await session.open(name, proxy)
+        await page.evaluate("([url, features]) => { document.documentElement.style.height = '100%';"
+                            " addEventListener('click', () => open(url, '_blank', features)); }",
+                            [wire.targets(name)[i % 2], features])
+        await page.mouse.click(100, 100)
+        if closing:
+            await asyncio.sleep(i * 0.02)
+        else:
+            await wire.until(lambda: wire.of(name))
+        await context.close()
+        if closing:
+            await asyncio.sleep(0.5)
+        came += bool(wire.of(name))
+        requests, resolved = requests + wire.of(name), resolved + session.resolved(name)
+    return came, requests, resolved
+
+
 async def changed_while_asked(session: Session, wire: Wire, first: Proxy, second: Proxy) -> tuple:
     """What the first proxy is given when it asks for a password once the
     context has the second one, and whether it did ask."""
@@ -421,6 +447,15 @@ async def main() -> int:
                 for how in LEAVE:
                     await leftovers(session, f"{scheme}, proxy on {given}, {how}", f"{scheme}-{given}-{how}", how,
                                     {} if given == "launch" else contexts, via)
+                for features, kind in (("width=700,height=500", "window"), ("", "tab")):
+                    for closing in (False, True):
+                        came, requests, resolved = await popups(
+                            session, wire, f"{scheme}-{given}-popup-{kind}-{'closing' if closing else 'open'}",
+                            {} if given == "launch" else contexts, features, closing)
+                        check(f"{scheme}, proxy on {given}, a popup in a {kind}{' as its context closes' if closing else ''}: "
+                              "its first request goes through the proxy",
+                              (came if closing else came == POPUPS) and routes(requests) == {via} and not resolved,
+                              f"{came} of {POPUPS} came, {routes(requests)}, {resolved}")
                 if given != "context":
                     continue
 
