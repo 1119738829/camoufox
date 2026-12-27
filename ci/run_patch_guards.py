@@ -192,6 +192,7 @@ GROUPS: Dict[str, Tuple[str, ...]] = {
         "windows-crt-math",
         "windows-exe-manifest",
         "windows-keyboard",
+        "windows-service-gpu-process",
         "windows-window-frame-headless",
     ),
 }

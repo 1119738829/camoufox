@@ -394,6 +394,48 @@ jobs:
           path: pkg/*
           overwrite: true
 
+  windows-guards:
+    # Every other test runs the Linux build. This starts the Windows package on
+    # Windows, with a service's window station instead of a desktop. The runner
+    # has no GPU, so WebGL is WARP's here; what it proves is that the GPU
+    # process starts, sandboxed, and that WebGL outlives it.
+    # It waits for sign-windows, so it starts the files that are published.
+    # publish-browser does not wait for it: a failure turns the run red.
+    needs: [plan, build-browser, sign-windows]
+    if: >-
+      !cancelled() && needs.build-browser.result == 'success' &&
+      (needs.sign-windows.result == 'success' || vars.ARTIFACT_SIGNING_ACCOUNT == '')
+    runs-on: windows-2025
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Download the build
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: CamoucatBuilds-windows-x86_64
+          path: pkg
+
+      - name: Unpack
+        run: |
+          $zip = @(Get-ChildItem pkg -Filter *.zip)
+          if ($zip.Count -ne 1) { throw "expected one package in pkg, found $($zip.Count)" }
+          New-Item -ItemType Directory app | Out-Null
+          tar -xf $zip[0].FullName -C app
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: The GPU process needs no desktop
+        run: python browser/tests/playwright/patches/windows-service-gpu-process.py --binary app/camoucat.exe
+
   publish-browser:
     needs: [plan, ubo, build-browser, sign-windows]
     if: >-
