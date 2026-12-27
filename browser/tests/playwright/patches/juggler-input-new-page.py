@@ -34,6 +34,7 @@ from helpers import resolve_binary  # noqa: E402
 ROUNDS = 8
 CUTS = 24
 SLOWEST_S = 3
+GIVE_UP_S = 60  # a call that takes this long hangs; a slower one than SLOWEST_S is reported with its time
 WANTED = {"click": "mousedown,mouseup,click,", "wheel": "wheel,", "key": "keydown,keyup,"}
 
 LOG = """<script>const D = document.documentElement.dataset; D.seen = ''; D.back = '';
@@ -63,6 +64,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         pass
 
 
+async def returns(call) -> None:
+    """Waits for an input call, which fails the guard if it never returns."""
+    try:
+        await asyncio.wait_for(call, GIVE_UP_S)
+    except asyncio.TimeoutError:
+        raise SystemExit(f"  FAIL  an input call did not return within {GIVE_UP_S} s")
+
+
 async def one(browser, port, way, what) -> tuple:
     """(events the page got, seconds the call took, came back from the cache)"""
     here, there = f"http://127.0.0.1:{port}", f"http://localhost:{port}"
@@ -84,12 +93,8 @@ async def one(browser, port, way, what) -> tuple:
             await page.mouse.move(320, 60)
             await page.go_back()
         start = time.monotonic()
-        if what == "click":
-            await page.mouse.click(300, 60)
-        elif what == "wheel":
-            await page.mouse.wheel(0, 100)
-        else:
-            await page.keyboard.press("a")
+        await returns({"click": lambda: page.mouse.click(300, 60), "wheel": lambda: page.mouse.wheel(0, 100),
+                       "key": lambda: page.keyboard.press("a")}[what]())
         took = time.monotonic() - start
         deadline = time.monotonic() + 3
         while True:
@@ -120,9 +125,10 @@ async def cut_drag(browser, port, way, delay) -> tuple:
         dragging = asyncio.ensure_future(drag())
         await asyncio.sleep(delay)
         await (page.reload() if way == "reload" else page.goto(f"{here if way == 'same site' else there}/two"))
-        took = await dragging
+        await returns(dragging)
+        took = dragging.result()
         await page.evaluate("() => { document.documentElement.dataset.seen = ''; }")
-        await page.mouse.click(300, 60)
+        await returns(page.mouse.click(300, 60))
         return took, await page.evaluate("() => document.documentElement.dataset.seen")
     finally:
         await context.close()

@@ -522,6 +522,7 @@ async def visit(binary: Path, cert: str, key: str, trust: str, distance: float, 
             "network.proxy.socks5_optimistic_data": proxied,
             "network.http.happy_eyeballs_enabled": True},
     ).__aenter__()
+    watching = None
     try:
         # Marionette's session needs a window to attach to.
         window = await context.new_page()
@@ -534,8 +535,10 @@ async def visit(binary: Path, cert: str, key: str, trust: str, distance: float, 
         # One that has stopped recorded nothing since: that is raised here.
         if watching.done():
             watching.result()
-        watching.cancel()
     finally:
+        if watching:
+            watching.cancel()
+            await asyncio.wait([watching])
         await context.close()
         network.close()
         if proxy:
