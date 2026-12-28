@@ -5,6 +5,7 @@ import json
 import re
 import shutil
 import zipfile
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -178,12 +179,19 @@ def test_the_train_hands_its_promotion_to_the_prereleases_commit(monkeypatch, tm
     ([{"context": "release-check", "state": "success"}], True),
 ])
 def test_only_a_prerelease_that_passed_becomes_stable(monkeypatch, statuses, ok):
-    monkeypatch.setattr(release, "http_json", lambda url, **_: {"statuses": statuses})
+    """A stable tag pushed by hand passes the same check as the train's."""
+    asked = []
+    monkeypatch.setattr(release, "http_json", lambda url, **_: asked.append(url) or {"statuses": statuses})
+    monkeypatch.setattr(release, "_head", lambda: "c" * 40)
+    monkeypatch.setattr(release, "run", lambda *_, **__: SimpleNamespace(ok=True))
+    monkeypatch.setattr(release, "_require_tested", lambda sha: None)
+    promote = argparse.Namespace(tag="v0.5.13")
     if ok:
-        release.require_release_check("c" * 40)
+        assert release.cmd_check_promotable(promote) == 0
     else:
         with pytest.raises(SystemExit):
-            release.require_release_check("c" * 40)
+            release.cmd_check_promotable(promote)
+    assert "/commits/" + "c" * 40 + "/status" in asked[0]
 
 
 def test_a_prerelease_is_cut_from_main_only(monkeypatch):

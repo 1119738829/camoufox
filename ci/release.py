@@ -574,7 +574,7 @@ def require_release_check(sha: str) -> None:
     """Our release checks passed on the prerelease cut from exactly this commit.
 
     They run on the published prerelease and report as a commit status. No status yet is not a pass."""
-    statuses = http_json(f"https://api.github.com/repos/{repo_name()}/commits/{sha}/status", headers=gh_headers())["statuses"]
+    statuses = http_json(f"https://api.github.com/repos/{repo_name()}/commits/{sha}/status?per_page=100", headers=gh_headers())["statuses"]
     if not any(s["context"] == RELEASE_CHECK and s["state"] == "success" for s in statuses):
         die(f"'{RELEASE_CHECK}' has not passed on {sha[:10]}; only a prerelease that passed becomes stable")
 
