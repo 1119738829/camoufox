@@ -153,6 +153,7 @@ jobs:
       contents: read
       checks: read # check-promotable: the test gate on the tagged commit
       issues: read # the train: no open regression holds its promotion
+      statuses: read # `release-check`: the published prerelease passed
     outputs:
       channel: ${{ steps.channel.outputs.channel }}
       sha: ${{ steps.target.outputs.sha }}

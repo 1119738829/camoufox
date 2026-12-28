@@ -157,6 +157,7 @@ def test_the_train_hands_its_promotion_to_the_prereleases_commit(monkeypatch, tm
     prerelease's commit does not have (the train of 2026-12-01 failed on one), so
     it releases nothing itself: no `sha`, only what to hand off."""
     sha = "b" * 40
+    checked = []
 
     def fake_run(cmd, **_):
         out = "v0.5.9\nv0.5.10b3\nv159.0-beta.44" if cmd[:2] == ["git", "tag"] else sha
@@ -164,8 +165,25 @@ def test_the_train_hands_its_promotion_to_the_prereleases_commit(monkeypatch, tm
 
     monkeypatch.setattr(release, "run", fake_run)
     monkeypatch.setattr(release, "require_no_regressions", lambda: None)
+    monkeypatch.setattr(release, "require_release_check", lambda commit: checked.append(commit))
     assert _target(monkeypatch, tmp_path, "schedule", "refs/heads/main") == {
         "train_sha": sha, "train_tag": "v0.5.10"}
+    assert checked == [sha]
+
+
+@pytest.mark.parametrize("statuses, ok", [
+    ([], False),
+    ([{"context": "release-check", "state": "failure"}], False),
+    ([{"context": "another", "state": "success"}], False),
+    ([{"context": "release-check", "state": "success"}], True),
+])
+def test_only_a_prerelease_that_passed_becomes_stable(monkeypatch, statuses, ok):
+    monkeypatch.setattr(release, "http_json", lambda url, **_: {"statuses": statuses})
+    if ok:
+        release.require_release_check("c" * 40)
+    else:
+        with pytest.raises(SystemExit):
+            release.require_release_check("c" * 40)
 
 
 def test_a_prerelease_is_cut_from_main_only(monkeypatch):
