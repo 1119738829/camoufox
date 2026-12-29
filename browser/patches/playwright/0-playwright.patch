@@ -122,100 +122,8 @@ index 257e87fe0c..8c13f02010 100644
  
    const transportProvider = {
      setListener(upgradeListener) {
-diff --git a/docshell/base/BrowsingContext.cpp b/docshell/base/BrowsingContext.cpp
-index 0986f712c9..d13eb511df 100644
---- a/docshell/base/BrowsingContext.cpp
-+++ b/docshell/base/BrowsingContext.cpp
-@@ -122,18 +122,20 @@ struct ParamTraits<mozilla::dom::DisplayMode>
- 
- template <>
- struct ParamTraits<mozilla::dom::PrefersColorSchemeOverride>
--    : public mozilla::dom::WebIDLEnumSerializer<
--          mozilla::dom::PrefersColorSchemeOverride> {};
-+    : public mozilla::dom::WebIDLEnumSerializer<mozilla::dom::PrefersColorSchemeOverride> {};
- 
- template <>
--struct ParamTraits<mozilla::dom::ForcedColorsOverride>
--    : public mozilla::dom::WebIDLEnumSerializer<
--          mozilla::dom::ForcedColorsOverride> {};
-+struct ParamTraits<mozilla::dom::PrefersReducedMotionOverride>
-+    : public mozilla::dom::WebIDLEnumSerializer<mozilla::dom::PrefersReducedMotionOverride> {};
- 
- template <>
--struct ParamTraits<mozilla::dom::PrefersReducedMotionOverride>
-+struct ParamTraits<mozilla::dom::PrefersContrastOverride>
-+    : public mozilla::dom::WebIDLEnumSerializer<mozilla::dom::PrefersContrastOverride> {};
-+
-+template <>
-+struct ParamTraits<mozilla::dom::ForcedColorsOverride>
-     : public mozilla::dom::WebIDLEnumSerializer<
--          mozilla::dom::PrefersReducedMotionOverride> {};
-+          mozilla::dom::ForcedColorsOverride> {};
- 
- template <>
- struct ParamTraits<mozilla::dom::ExplicitActiveStatus>
-@@ -3615,6 +3617,15 @@ void BrowsingContext::DidSet(FieldIndex<IDX_LanguageOverride>,
-   });
- }
- 
-+void BrowsingContext::DidSet(FieldIndex<IDX_PrefersContrastOverride>,
-+                             dom::PrefersContrastOverride aOldValue) {
-+  MOZ_ASSERT(IsTop());
-+  if (PrefersContrastOverride() == aOldValue) {
-+    return;
-+  }
-+  PresContextAffectingFieldChanged();
-+}
-+
- void BrowsingContext::DidSet(FieldIndex<IDX_MediumOverride>,
-                              nsString&& aOldValue) {
-   MOZ_ASSERT(IsTop());
-@@ -3873,7 +3884,7 @@ void BrowsingContext::SetGeolocationServiceOverride(
-   if (aGeolocationOverride.WasPassed()) {
-     if (!mGeolocationServiceOverride) {
-       mGeolocationServiceOverride = MakeRefPtr<GeolocationService>();
--      mGeolocationServiceOverride->Init();
-+      mGeolocationServiceOverride->Init(true /* isOverride */);
-     }
-     mGeolocationServiceOverride->Update(aGeolocationOverride.Value());
-   } else if (RefPtr<GeolocationService> serviceOverride =
-diff --git a/docshell/base/BrowsingContext.h b/docshell/base/BrowsingContext.h
-index 5ad1e3b3d3..42f58899c1 100644
---- a/docshell/base/BrowsingContext.h
-+++ b/docshell/base/BrowsingContext.h
-@@ -306,6 +306,9 @@ struct EmbedderColorSchemes {
-         {.mCanSet = CanSet::EmbedderOnly})                                     \
-   FIELD(DisplayMode, dom::DisplayMode,                                         \
-         {.mTopOnly = true, .mCanSet = CanSet::Unrestricted})                   \
-+  /* playwright addition */                                                    \
-+  FIELD(PrefersContrastOverride, dom::PrefersContrastOverride,                 \
-+        {.mTopOnly = true, .mCanSet = CanSet::Unrestricted})                   \
-   /* The number of entries added to the session history because of this        \
-    * browsing context. */                                                      \
-   FIELD(HistoryEntryCount, uint32_t, {.mCanSet = CanSet::Unrestricted})        \
-@@ -1183,6 +1186,10 @@ class BrowsingContext : public nsILoadContext, public nsWrapperCache {
-     return Top()->GetAnimationsPlayBackRateMultiplier();
-   }
- 
-+  dom::PrefersContrastOverride PrefersContrastOverride() const {
-+    return GetPrefersContrastOverride();
-+  }
-+
-   bool IsInBFCache() const;
-   bool IsEnteringBFCache() const { return mIsEnteringBFCache; }
-   void DeactivateDocuments();
-@@ -1397,6 +1404,9 @@ class BrowsingContext : public nsILoadContext, public nsWrapperCache {
-   void DidSet(FieldIndex<IDX_AnimationsPlayBackRateMultiplier>,
-               double aOldValue);
- 
-+  void DidSet(FieldIndex<IDX_PrefersContrastOverride>,
-+              dom::PrefersContrastOverride aOldValue);
-+
-   template <typename Callback>
-   void WalkPresContexts(Callback&&);
-   void PresContextAffectingFieldChanged();
 diff --git a/docshell/base/CanonicalBrowsingContext.cpp b/docshell/base/CanonicalBrowsingContext.cpp
-index 86b2939a83..5f3bfc2e34 100644
+index c77d9fe492..dcff093c0e 100644
 --- a/docshell/base/CanonicalBrowsingContext.cpp
 +++ b/docshell/base/CanonicalBrowsingContext.cpp
 @@ -317,6 +317,8 @@ void CanonicalBrowsingContext::ReplacedBy(
@@ -227,7 +135,7 @@ index 86b2939a83..5f3bfc2e34 100644
    txn.SetParentalControlsEnabled(GetParentalControlsEnabled());
  
    if (!GetLanguageOverride().IsEmpty()) {
-@@ -2200,6 +2202,12 @@ void CanonicalBrowsingContext::LoadURI(nsIURI* aURI,
+@@ -2217,6 +2219,12 @@ void CanonicalBrowsingContext::LoadURI(nsIURI* aURI,
      (void)SetIsCaptivePortalTab(true);
    }
  
@@ -241,7 +149,7 @@ index 86b2939a83..5f3bfc2e34 100644
  }
  
 diff --git a/docshell/base/nsDocShell.cpp b/docshell/base/nsDocShell.cpp
-index 9890b717e6..cc1ff457ba 100644
+index 403f0cab03..fb64815cd6 100644
 --- a/docshell/base/nsDocShell.cpp
 +++ b/docshell/base/nsDocShell.cpp
 @@ -15,6 +15,12 @@
@@ -274,15 +182,15 @@ index 9890b717e6..cc1ff457ba 100644
  #include "mozilla/net/DocumentChannel.h"
  #include "mozilla/net/DocumentChannelChild.h"
  #include "mozilla/net/ParentChannelWrapper.h"
-@@ -121,6 +130,7 @@
- #include "nsIDocumentViewer.h"
+@@ -122,6 +131,7 @@
  #include "mozilla/dom/Document.h"
+ #include "mozilla/dom/ViewTransition.h"
  #include "nsHTMLDocument.h"
 +#include "mozilla/dom/Element.h"
  #include "nsIDocumentLoaderFactory.h"
  #include "nsIDOMWindow.h"
  #include "nsIEditingSession.h"
-@@ -217,6 +227,7 @@
+@@ -218,6 +228,7 @@
  #include "nsGlobalWindowInner.h"
  #include "nsGlobalWindowOuter.h"
  #include "nsJSEnvironment.h"
@@ -290,7 +198,7 @@ index 9890b717e6..cc1ff457ba 100644
  #include "nsNetCID.h"
  #include "nsNetUtil.h"
  #include "nsObjectLoadingContent.h"
-@@ -355,6 +366,14 @@ nsDocShell::nsDocShell(BrowsingContext* aBrowsingContext,
+@@ -356,6 +367,14 @@ nsDocShell::nsDocShell(BrowsingContext* aBrowsingContext,
        mAllowDNSPrefetch(true),
        mAllowWindowControl(true),
        mCSSErrorReportingEnabled(false),
@@ -305,7 +213,7 @@ index 9890b717e6..cc1ff457ba 100644
        mAllowAuth(mItemType == typeContent),
        mAllowKeywordFixup(false),
        mDisableMetaRefreshWhenInactive(false),
-@@ -2980,6 +2999,232 @@ nsDocShell::GetMessageManager(ContentFrameMessageManager** aMessageManager) {
+@@ -3189,6 +3208,232 @@ nsDocShell::GetMessageManager(ContentFrameMessageManager** aMessageManager) {
    return NS_OK;
  }
  
@@ -538,7 +446,7 @@ index 9890b717e6..cc1ff457ba 100644
  NS_IMETHODIMP
  nsDocShell::GetIsNavigating(bool* aOut) {
    *aOut = mIsNavigating;
-@@ -4707,7 +4952,7 @@ nsDocShell::GetVisibility(bool* aVisibility) {
+@@ -4948,7 +5193,7 @@ nsDocShell::GetVisibility(bool* aVisibility) {
  }
  
  void nsDocShell::ActivenessMaybeChanged() {
@@ -547,7 +455,7 @@ index 9890b717e6..cc1ff457ba 100644
    if (RefPtr<PresShell> presShell = GetPresShell()) {
      presShell->ActivenessMaybeChanged();
    }
-@@ -7722,6 +7967,12 @@ nsresult nsDocShell::PerformRetargeting(nsDocShellLoadState* aLoadState) {
+@@ -8020,6 +8265,12 @@ nsresult nsDocShell::PerformRetargeting(nsDocShellLoadState* aLoadState) {
                       true,  // aForceNoOpener
                       getter_AddRefs(newBC));
        MOZ_ASSERT(!newBC);
@@ -560,7 +468,7 @@ index 9890b717e6..cc1ff457ba 100644
        return rv;
      }
  
-@@ -8924,6 +9175,9 @@ nsresult nsDocShell::InternalLoad(nsDocShellLoadState* aLoadState,
+@@ -9247,6 +9498,9 @@ nsresult nsDocShell::InternalLoad(nsDocShellLoadState* aLoadState,
    // before calling Stop() below.
    Document* document = GetDocument();
    uint32_t flags = 0;
@@ -570,7 +478,7 @@ index 9890b717e6..cc1ff457ba 100644
    if (document && !document->CanSavePresentation(nullptr, flags, true)) {
      // This forces some flags into the WindowGlobalParent's mBFCacheStatus,
      // which we'll then use in CanonicalBrowsingContext::AllowedInBFCache,
-@@ -8999,6 +9253,16 @@ nsresult nsDocShell::InternalLoad(nsDocShellLoadState* aLoadState,
+@@ -9333,6 +9587,16 @@ nsresult nsDocShell::InternalLoad(nsDocShellLoadState* aLoadState,
    attrs.SetFirstPartyDomain(isTopLevelDoc, aLoadState->URI());
  
    nsCOMPtr<nsIRequest> req;
@@ -587,7 +495,7 @@ index 9890b717e6..cc1ff457ba 100644
    rv = DoURILoad(aLoadState, aCacheKey, getter_AddRefs(req));
  
    if (NS_SUCCEEDED(rv)) {
-@@ -12116,6 +12380,9 @@ class OnLinkClickEvent : public CancelableRunnable, public SupportsWeakPtr {
+@@ -12434,6 +12698,9 @@ class OnLinkClickEvent : public CancelableRunnable, public SupportsWeakPtr {
        mHandler->OnLinkClickSync(mContent, mLoadState, mNoOpenerImplied,
                                  mTriggeringPrincipal);
      }
@@ -597,7 +505,7 @@ index 9890b717e6..cc1ff457ba 100644
      return NS_OK;
    }
  
-@@ -12187,6 +12454,11 @@ nsresult nsDocShell::OnFormSubmit(HTMLFormElement* aForm,
+@@ -12475,6 +12742,11 @@ nsresult nsDocShell::OnFormSubmit(HTMLFormElement* aForm,
      return OnLinkClickSync(aForm, aLoadState, false, aForm->NodePrincipal());
    }
  
@@ -606,23 +514,26 @@ index 9890b717e6..cc1ff457ba 100644
 +  observerService->NotifyObservers(ToSupports(aForm), "juggler-link-click",
 +                                   nullptr);
 +
-   auto result = OnLinkClickWithLoadState(aForm, aLoadState, false,
-                                          aForm->NodePrincipal());
-   if (result.isErr()) {
-@@ -12325,6 +12597,8 @@ nsresult nsDocShell::OnLinkClick(
+   // Determine BC to target synchronously, for consistency with other browsers
+   ComputeNamedTargetBrowsingContext(aLoadState);
+ 
+@@ -12627,6 +12899,11 @@ nsresult nsDocShell::OnLinkClick(
        ownerDoc->GetScriptTrackingFlags());
    loadState->SetHistoryBehavior(NavigationHistoryBehavior::Auto);
  
-+  nsCOMPtr<nsIObserverService> observerService = mozilla::services::GetObserverService();
-+  observerService->NotifyObservers(ToSupports(aContent), "juggler-link-click", nullptr);
-   auto result = OnLinkClickWithLoadState(aContent, loadState, noOpenerImplied,
-                                          aTriggeringPrincipal);
-   return result.isErr() ? result.unwrapErr() : NS_OK;
++  nsCOMPtr<nsIObserverService> observerService =
++      mozilla::services::GetObserverService();
++  observerService->NotifyObservers(ToSupports(aContent), "juggler-link-click",
++                                   nullptr);
++
+   ComputeNamedTargetBrowsingContext(loadState);
+ 
+   RefPtr ev = MakeRefPtr<OnLinkClickEvent>(
 diff --git a/docshell/base/nsDocShell.h b/docshell/base/nsDocShell.h
-index 27d9e920d1..bee50a595d 100644
+index 8c980eefab..9e81588b8a 100644
 --- a/docshell/base/nsDocShell.h
 +++ b/docshell/base/nsDocShell.h
-@@ -15,6 +15,7 @@
+@@ -16,6 +16,7 @@
  #include "mozilla/WeakPtr.h"
  #include "mozilla/dom/BrowsingContext.h"
  #include "mozilla/dom/NavigationBinding.h"
@@ -630,7 +541,7 @@ index 27d9e920d1..bee50a595d 100644
  #include "mozilla/dom/SessionHistoryEntry.h"
  #include "mozilla/dom/WindowProxyHolder.h"
  #include "nsCOMPtr.h"
-@@ -42,6 +43,7 @@
+@@ -43,6 +44,7 @@
  
  namespace mozilla {
  class Encoding;
@@ -638,7 +549,7 @@ index 27d9e920d1..bee50a595d 100644
  class HTMLEditor;
  class ObservedDocShell;
  class ScrollContainerFrame;
-@@ -384,6 +386,15 @@ class nsDocShell final : public nsDocLoader,
+@@ -387,6 +389,15 @@ class nsDocShell final : public nsDocLoader,
    void SetWillChangeProcess() { mWillChangeProcess = true; }
    bool WillChangeProcess() { return mWillChangeProcess; }
  
@@ -654,7 +565,7 @@ index 27d9e920d1..bee50a595d 100644
    // Creates a real network channel (not a DocumentChannel) using the specified
    // parameters.
    // Used by nsDocShell when not using DocumentChannel, by DocumentLoadListener
-@@ -1002,6 +1013,8 @@ class nsDocShell final : public nsDocLoader,
+@@ -1027,6 +1038,8 @@ class nsDocShell final : public nsDocLoader,
  
    bool CSSErrorReportingEnabled() const { return mCSSErrorReportingEnabled; }
  
@@ -663,7 +574,7 @@ index 27d9e920d1..bee50a595d 100644
    // Handles retrieval of subframe session history for nsDocShell::LoadURI. If a
    // load is requested in a subframe of the current DocShell, the subframe
    // loadType may need to reflect the loadType of the parent document, or in
-@@ -1336,6 +1349,17 @@ class nsDocShell final : public nsDocLoader,
+@@ -1372,6 +1385,17 @@ class nsDocShell final : public nsDocLoader,
    bool mAllowDNSPrefetch : 1;
    bool mAllowWindowControl : 1;
    bool mCSSErrorReportingEnabled : 1;
@@ -740,10 +651,10 @@ index 264a665f8f..30062651e0 100644
     * This attempts to save any applicable layout history state (like
     * scroll position) in the nsISHEntry. This is normally done
 diff --git a/dom/base/Document.cpp b/dom/base/Document.cpp
-index 24fc497820..5deb11fe65 100644
+index 0e2f89ffd0..111455108a 100644
 --- a/dom/base/Document.cpp
 +++ b/dom/base/Document.cpp
-@@ -3918,6 +3918,9 @@ void Document::SendToConsole(nsCOMArray<nsISecurityConsoleMessage>& aMessages) {
+@@ -3991,6 +3991,9 @@ void Document::SendToConsole(nsCOMArray<nsISecurityConsoleMessage>& aMessages) {
  }
  
  void Document::ApplySettingsFromCSP(bool aSpeculative) {
@@ -753,7 +664,7 @@ index 24fc497820..5deb11fe65 100644
    nsresult rv = NS_OK;
    if (!aSpeculative) {
      nsIContentSecurityPolicy* csp = PolicyContainer::GetCSP(mPolicyContainer);
-@@ -4015,6 +4018,11 @@ nsresult Document::InitCSP(nsIChannel* aChannel) {
+@@ -4088,6 +4091,11 @@ nsresult Document::InitCSP(nsIChannel* aChannel) {
    MOZ_ASSERT(mPolicyContainer,
               "Policy container must be initialized before CSP!");
  
@@ -765,7 +676,7 @@ index 24fc497820..5deb11fe65 100644
    // If this is a data document - no need to set CSP.
    if (mLoadedAsData) {
      return NS_OK;
-@@ -5045,6 +5053,10 @@ bool Document::HasFocus(ErrorResult& rv) const {
+@@ -5109,6 +5117,10 @@ bool Document::HasFocus(ErrorResult& rv) const {
      return false;
    }
  
@@ -776,7 +687,7 @@ index 24fc497820..5deb11fe65 100644
    if (!fm->IsInActiveWindow(bc)) {
      return false;
    }
-@@ -21326,6 +21338,35 @@ ColorScheme Document::PreferredColorScheme(IgnoreRFP aIgnoreRFP) const {
+@@ -22106,6 +22118,35 @@ ColorScheme Document::PreferredColorScheme(IgnoreRFP aIgnoreRFP) const {
    return PreferenceSheet::PrefsFor(*this).mColorScheme;
  }
  
@@ -813,10 +724,10 @@ index 24fc497820..5deb11fe65 100644
    if (!sLoadingForegroundTopLevelContentDocument) {
      return false;
 diff --git a/dom/base/Document.h b/dom/base/Document.h
-index 8d5870ae7c..d005995220 100644
+index 507f14a1f2..aecc288de7 100644
 --- a/dom/base/Document.h
 +++ b/dom/base/Document.h
-@@ -4545,6 +4545,8 @@ class Document : public nsINode,
+@@ -4689,6 +4689,8 @@ class Document : public nsINode,
    // color-scheme meta tag.
    ColorScheme DefaultColorScheme() const;
  
@@ -826,10 +737,10 @@ index 8d5870ae7c..d005995220 100644
  
    static bool AutomaticStorageAccessPermissionCanBeGranted(
 diff --git a/dom/base/Navigator.cpp b/dom/base/Navigator.cpp
-index 20fc3905d5..43d48a1024 100644
+index 2766072688..a63e29bb4c 100644
 --- a/dom/base/Navigator.cpp
 +++ b/dom/base/Navigator.cpp
-@@ -2381,7 +2381,8 @@ bool Navigator::Webdriver() {
+@@ -2394,7 +2394,8 @@ bool Navigator::Webdriver() {
    }
  #endif
  
@@ -840,10 +751,10 @@ index 20fc3905d5..43d48a1024 100644
  
  AutoplayPolicy Navigator::GetAutoplayPolicy(AutoplayPolicyMediaType aType) {
 diff --git a/dom/base/nsContentUtils.cpp b/dom/base/nsContentUtils.cpp
-index 7929fcdeb5..0dd09b39b8 100644
+index a1f3b1b7e8..81065bb835 100644
 --- a/dom/base/nsContentUtils.cpp
 +++ b/dom/base/nsContentUtils.cpp
-@@ -10438,6 +10438,8 @@ Result<bool, nsresult> nsContentUtils::SynthesizeMouseEvent(
+@@ -10498,6 +10498,8 @@ Result<bool, nsresult> nsContentUtils::SynthesizeMouseEvent(
    EventMessage msg;
    Maybe<WidgetMouseEvent::ExitFrom> exitFrom;
    bool contextMenuKey = false;
@@ -852,10 +763,10 @@ index 7929fcdeb5..0dd09b39b8 100644
    if (aType.EqualsLiteral("mousedown")) {
      msg = eMouseDown;
    } else if (aType.EqualsLiteral("mouseup")) {
-@@ -10464,6 +10466,12 @@ Result<bool, nsresult> nsContentUtils::SynthesizeMouseEvent(
+@@ -10522,6 +10524,12 @@ Result<bool, nsresult> nsContentUtils::SynthesizeMouseEvent(
+         aMouseEventData.mInputSource != MouseEvent_Binding::MOZ_SOURCE_TOUCH;
+   } else if (aType.EqualsLiteral("MozMouseHittest")) {
      msg = eMouseHitTest;
-   } else if (aType.EqualsLiteral("MozMouseExploreByTouch")) {
-     msg = eMouseExploreByTouch;
 +  } else if (aType.EqualsLiteral("dragover")) {
 +    msg = eDragOver;
 +    isPWDragEventMessage = true;
@@ -865,7 +776,7 @@ index 7929fcdeb5..0dd09b39b8 100644
    } else {
      return Err(NS_ERROR_FAILURE);
    }
-@@ -10475,7 +10483,14 @@ Result<bool, nsresult> nsContentUtils::SynthesizeMouseEvent(
+@@ -10533,7 +10541,14 @@ Result<bool, nsresult> nsContentUtils::SynthesizeMouseEvent(
  
    Maybe<WidgetPointerEvent> pointerEvent;
    Maybe<WidgetMouseEvent> mouseEvent;
@@ -881,7 +792,7 @@ index 7929fcdeb5..0dd09b39b8 100644
      if (MOZ_UNLIKELY(aOptions.mIsWidgetEventSynthesized)) {
        MOZ_ASSERT_UNREACHABLE(
            "The event shouldn't be dispatched as a synthesized event");
-@@ -10503,6 +10518,7 @@ Result<bool, nsresult> nsContentUtils::SynthesizeMouseEvent(
+@@ -10561,6 +10576,7 @@ Result<bool, nsresult> nsContentUtils::SynthesizeMouseEvent(
    mozilla::widget::AutoSynthesizedEventCallbackNotifier notifier(callback);
  
    WidgetMouseEvent& mouseOrPointerEvent =
@@ -889,20 +800,20 @@ index 7929fcdeb5..0dd09b39b8 100644
        pointerEvent.isSome() ? pointerEvent.ref() : mouseEvent.ref();
    mouseOrPointerEvent.pointerId = aMouseEventData.mIdentifier;
    mouseOrPointerEvent.mModifiers =
-@@ -10527,6 +10543,8 @@ Result<bool, nsresult> nsContentUtils::SynthesizeMouseEvent(
+@@ -10585,6 +10601,8 @@ Result<bool, nsresult> nsContentUtils::SynthesizeMouseEvent(
    mouseOrPointerEvent.mFlags.mIsSynthesizedForTests =
        aOptions.mIsDOMEventSynthesized;
    mouseOrPointerEvent.mExitFrom = std::move(exitFrom);
 +  mouseOrPointerEvent.mJugglerEventId = aMouseEventData.mJugglerEventId;
 +  mouseOrPointerEvent.convertToPointer = aOptions.mConvertToPointer;
    mouseOrPointerEvent.mCallbackId = notifier.SaveCallback();
- 
-   nsPresContext* presContext = aPresShell->GetPresContext();
+   if (!aMouseEventData.mCommand.IsEmpty()) {
+     MOZ_ASSERT(XRE_IsParentProcess(),
 diff --git a/dom/base/nsDOMWindowUtils.cpp b/dom/base/nsDOMWindowUtils.cpp
-index b39212b1c9..9321637f72 100644
+index 89beeb1b4e..e0aa02da91 100644
 --- a/dom/base/nsDOMWindowUtils.cpp
 +++ b/dom/base/nsDOMWindowUtils.cpp
-@@ -708,6 +708,55 @@ nsDOMWindowUtils::GetPresShellId(uint32_t* aPresShellId) {
+@@ -719,6 +719,55 @@ nsDOMWindowUtils::GetPresShellId(uint32_t* aPresShellId) {
    return NS_ERROR_FAILURE;
  }
  
@@ -959,10 +870,10 @@ index b39212b1c9..9321637f72 100644
  nsDOMWindowUtils::IsCORSSafelistedRequestHeader(const nsACString& aName,
                                                  const nsACString& aValue,
 diff --git a/dom/base/nsFocusManager.cpp b/dom/base/nsFocusManager.cpp
-index bb523c2717..a779c968c6 100644
+index 86038cee49..a8e490181f 100644
 --- a/dom/base/nsFocusManager.cpp
 +++ b/dom/base/nsFocusManager.cpp
-@@ -1892,6 +1892,10 @@ Maybe<uint64_t> nsFocusManager::SetFocusInner(Element* aNewContent,
+@@ -1893,6 +1893,10 @@ Maybe<uint64_t> nsFocusManager::SetFocusInner(Element* aNewContent,
          (GetActiveBrowsingContext() == newRootBrowsingContext);
    }
  
@@ -973,7 +884,7 @@ index bb523c2717..a779c968c6 100644
    // Exit fullscreen if a website focuses another window
    if (StaticPrefs::full_screen_api_exit_on_windowRaise() &&
        !isElementInActiveWindow && (aFlags & FLAG_RAISE)) {
-@@ -2453,6 +2457,7 @@ bool nsFocusManager::BlurImpl(BrowsingContext* aBrowsingContextToClear,
+@@ -2454,6 +2458,7 @@ bool nsFocusManager::BlurImpl(BrowsingContext* aBrowsingContextToClear,
                                bool aIsLeavingDocument, bool aAdjustWidget,
                                bool aRemainActive, Element* aElementToFocus,
                                uint64_t aActionId) {
@@ -981,7 +892,7 @@ index bb523c2717..a779c968c6 100644
    LOGFOCUS(("<<Blur begin actionid: %" PRIu64 ">>", aActionId));
  
    // hold a reference to the focused content, which may be null
-@@ -2496,6 +2501,11 @@ bool nsFocusManager::BlurImpl(BrowsingContext* aBrowsingContextToClear,
+@@ -2497,6 +2502,11 @@ bool nsFocusManager::BlurImpl(BrowsingContext* aBrowsingContextToClear,
      return true;
    }
  
@@ -993,7 +904,7 @@ index bb523c2717..a779c968c6 100644
    // Keep a ref to presShell since dispatching the DOM event may cause
    // the document to be destroyed.
    RefPtr<PresShell> presShell = docShell->GetPresShell();
-@@ -3266,7 +3276,9 @@ void nsFocusManager::RaiseWindow(nsPIDOMWindowOuter* aWindow,
+@@ -3267,7 +3277,9 @@ void nsFocusManager::RaiseWindow(nsPIDOMWindowOuter* aWindow,
      }
    }
  
@@ -1005,10 +916,10 @@ index bb523c2717..a779c968c6 100644
      // care of lowering the present active window. This happens in
      // a separate runnable to avoid touching multiple windows in
 diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
-index 59a1a46710..5c94520039 100644
+index 39045ba430..56b94cf559 100644
 --- a/dom/base/nsGlobalWindowOuter.cpp
 +++ b/dom/base/nsGlobalWindowOuter.cpp
-@@ -2555,7 +2555,7 @@ nsresult nsGlobalWindowOuter::SetNewDocument(Document* aDocument,
+@@ -2549,7 +2549,7 @@ nsresult nsGlobalWindowOuter::SetNewDocument(Document* aDocument,
          &nsGlobalWindowInner::FireOnNewGlobalObject));
    }
  
@@ -1017,7 +928,7 @@ index 59a1a46710..5c94520039 100644
      // We should probably notify, except if we have the initial about:blank
      // in a chrome docshell, defer notification until the first non-initial
      // document.
-@@ -2573,10 +2573,16 @@ nsresult nsGlobalWindowOuter::SetNewDocument(Document* aDocument,
+@@ -2567,10 +2567,16 @@ nsresult nsGlobalWindowOuter::SetNewDocument(Document* aDocument,
      }();
  
      if (!isAboutBlankInChromeDocshell) {
@@ -1038,7 +949,7 @@ index 59a1a46710..5c94520039 100644
      }
    }
  
-@@ -2697,6 +2703,19 @@ void nsGlobalWindowOuter::DispatchDOMWindowCreated() {
+@@ -2691,6 +2697,19 @@ void nsGlobalWindowOuter::DispatchDOMWindowCreated() {
    }
  }
  
@@ -1059,7 +970,7 @@ index 59a1a46710..5c94520039 100644
  
  void nsGlobalWindowOuter::SetDocShell(nsDocShell* aDocShell) {
 diff --git a/dom/base/nsGlobalWindowOuter.h b/dom/base/nsGlobalWindowOuter.h
-index ab838e316e..ff21ba02c0 100644
+index b22ae526ad..816aa20971 100644
 --- a/dom/base/nsGlobalWindowOuter.h
 +++ b/dom/base/nsGlobalWindowOuter.h
 @@ -304,6 +304,7 @@ class nsGlobalWindowOuter final : public mozilla::dom::EventTarget,
@@ -1071,10 +982,10 @@ index ab838e316e..ff21ba02c0 100644
    // Outer windows only.
    virtual void EnsureSizeAndPositionUpToDate() override;
 diff --git a/dom/base/nsINode.cpp b/dom/base/nsINode.cpp
-index b46d3b3a33..d8a4e8e58f 100644
+index 39b3db476b..2c67df5277 100644
 --- a/dom/base/nsINode.cpp
 +++ b/dom/base/nsINode.cpp
-@@ -1982,6 +1982,61 @@ void nsINode::GetBoxQuadsFromWindowOrigin(const BoxQuadOptions& aOptions,
+@@ -1989,6 +1989,61 @@ void nsINode::GetBoxQuadsFromWindowOrigin(const BoxQuadOptions& aOptions,
    mozilla::GetBoxQuadsFromWindowOrigin(this, aOptions, aResult, aRv);
  }
  
@@ -1137,10 +1048,10 @@ index b46d3b3a33..d8a4e8e58f 100644
      DOMQuad& aQuad, const GeometryNode& aFrom,
      const ConvertCoordinateOptions& aOptions, CallerType aCallerType,
 diff --git a/dom/base/nsINode.h b/dom/base/nsINode.h
-index 0461bbf12d..0f53e62988 100644
+index 9b20300679..4a65fbf8fd 100644
 --- a/dom/base/nsINode.h
 +++ b/dom/base/nsINode.h
-@@ -3064,6 +3064,10 @@ class nsINode : public mozilla::dom::EventTarget {
+@@ -3071,6 +3071,10 @@ class nsINode : public mozilla::dom::EventTarget {
                                     nsTArray<RefPtr<DOMQuad>>& aResult,
                                     ErrorResult& aRv);
  
@@ -1179,79 +1090,11 @@ index 897b094dc2..81872eb2e9 100644
    static void ResetTimeZone();
  
    static bool DumpEnabled();
-diff --git a/dom/chrome-webidl/BrowsingContext.webidl b/dom/chrome-webidl/BrowsingContext.webidl
-index 38fd39f066..0a492261db 100644
---- a/dom/chrome-webidl/BrowsingContext.webidl
-+++ b/dom/chrome-webidl/BrowsingContext.webidl
-@@ -72,6 +72,17 @@ enum PrefersReducedMotionOverride {
-   "no-preference",
- };
- 
-+/**
-+ * CSS prefers-contrast values.
-+ */
-+enum PrefersContrastOverride {
-+  "none",
-+  "no-preference",
-+  "more",
-+  "less",
-+  "custom",
-+};
-+
- /**
-  * Allowed overrides of platform/pref default behaviour for touch events.
-  */
-@@ -258,6 +269,9 @@ interface BrowsingContext {
-   // Animation playbackRate multiplier, for Devtools
-   [SetterThrows] attribute double animationsPlayBackRateMultiplier;
- 
-+  // Contrast simulation, for DevTools.
-+  [SetterThrows] attribute PrefersContrastOverride prefersContrastOverride;
-+
-   /**
-    * A unique identifier for the browser element that is hosting this
-    * BrowsingContext tree. Every BrowsingContext in the element's tree will
-diff --git a/dom/fetch/Fetch.cpp b/dom/fetch/Fetch.cpp
-index 89221d78c4..a35c5b6091 100644
---- a/dom/fetch/Fetch.cpp
-+++ b/dom/fetch/Fetch.cpp
-@@ -733,6 +733,12 @@ already_AddRefed<Promise> FetchRequest(nsIGlobalObject* aGlobal,
-       actor->SetOriginStack(std::move(stack));
-     }
- 
-+    /* --> Playwright: associate keep-alive fetch with the window */
-+    BrowsingContext* bc = window ? window->GetBrowsingContext() : nullptr;
-+    if (bc)
-+      ipcArgs.associatedBrowsingContextID() = bc->Id();
-+    /* <-- Playwright */
-+
-     actor->DoFetchOp(ipcArgs);
- 
-     return p.forget();
-diff --git a/dom/fetch/FetchService.cpp b/dom/fetch/FetchService.cpp
-index 4ebdd3e5ff..015317937c 100644
---- a/dom/fetch/FetchService.cpp
-+++ b/dom/fetch/FetchService.cpp
-@@ -267,6 +267,14 @@ RefPtr<FetchServicePromises> FetchService::FetchInstance::Fetch() {
-       net::ClassificationFlags({0, 0})  // TrackingFlags
-   );
- 
-+  /* --> Playwright: associate keep-alive fetch with the window */
-+  if (mArgsType == FetchArgsType::MainThreadFetch) {
-+    auto& args = mArgs.as<MainThreadFetchArgs>();
-+    mFetchDriver->SetAssociatedBrowsingContextID(
-+        args.mAssociatedBrowsingContextID);
-+  }
-+  /* <-- Playwright */
-+
-   if (mArgsType == FetchArgsType::WorkerFetch) {
-     auto& args = mArgs.as<WorkerFetchArgs>();
-     mFetchDriver->SetWorkerScript(args.mWorkerScript);
 diff --git a/dom/geolocation/Geolocation.cpp b/dom/geolocation/Geolocation.cpp
-index d74eb0f288..4052e91c04 100644
+index fa6b66fec2..bdcf228b42 100644
 --- a/dom/geolocation/Geolocation.cpp
 +++ b/dom/geolocation/Geolocation.cpp
-@@ -425,7 +425,10 @@ nsGeolocationRequest::Allow(JS::Handle<JS::Value> aChoices) {
+@@ -423,7 +423,10 @@ nsGeolocationRequest::Allow(JS::Handle<JS::Value> aChoices) {
          self->Cancel();
        };
  
@@ -1263,7 +1106,7 @@ index d74eb0f288..4052e91c04 100644
      // Asynchronously present the system dialog or open system preferences
      // (RequestGeolocationPermissionFromUser will know which to do), and wait
      // for the permission to change or the request to be canceled.  If the
-@@ -449,8 +452,6 @@ nsGeolocationRequest::Allow(JS::Handle<JS::Value> aChoices) {
+@@ -447,8 +450,6 @@ nsGeolocationRequest::Allow(JS::Handle<JS::Value> aChoices) {
      return NS_OK;
    }
  
@@ -1273,10 +1116,10 @@ index d74eb0f288..4052e91c04 100644
    CachedPositionAndAccuracy lastPosition = gs->GetCachedPosition();
    if (lastPosition.position) {
 diff --git a/dom/html/HTMLInputElement.cpp b/dom/html/HTMLInputElement.cpp
-index b5b4573e81..c6f9cff64a 100644
+index 6c385fa9e7..1df28c61a6 100644
 --- a/dom/html/HTMLInputElement.cpp
 +++ b/dom/html/HTMLInputElement.cpp
-@@ -47,6 +47,7 @@
+@@ -49,6 +49,7 @@
  #include "mozilla/dom/HTMLDataListElement.h"
  #include "mozilla/dom/HTMLOptionElement.h"
  #include "mozilla/dom/InputType.h"
@@ -1284,7 +1127,7 @@ index b5b4573e81..c6f9cff64a 100644
  #include "mozilla/dom/MouseEvent.h"
  #include "mozilla/dom/NumericInputTypes.h"
  #include "mozilla/dom/ProgressEvent.h"
-@@ -925,6 +926,13 @@ nsresult HTMLInputElement::InitFilePicker(FilePickerType aType) {
+@@ -931,6 +932,13 @@ nsresult HTMLInputElement::InitFilePicker(FilePickerType aType) {
      return NS_ERROR_FAILURE;
    }
  
@@ -1299,7 +1142,7 @@ index b5b4573e81..c6f9cff64a 100644
      return NS_OK;
    }
 diff --git a/dom/interfaces/base/nsIDOMWindowUtils.idl b/dom/interfaces/base/nsIDOMWindowUtils.idl
-index 400fb84ffc..b123f12082 100644
+index 719734ad53..01e43f29dc 100644
 --- a/dom/interfaces/base/nsIDOMWindowUtils.idl
 +++ b/dom/interfaces/base/nsIDOMWindowUtils.idl
 @@ -325,6 +325,26 @@ interface nsIDOMWindowUtils : nsISupports {
@@ -1330,10 +1173,10 @@ index 400fb84ffc..b123f12082 100644
     *  wheel.
     *
 diff --git a/dom/ipc/BrowserChild.cpp b/dom/ipc/BrowserChild.cpp
-index b64ef6ba12..d8ae073baa 100644
+index 028fc5185b..d2d4ab89f0 100644
 --- a/dom/ipc/BrowserChild.cpp
 +++ b/dom/ipc/BrowserChild.cpp
-@@ -1590,7 +1590,17 @@ mozilla::ipc::IPCResult BrowserChild::RecvRealMouseMoveEvent(
+@@ -1579,7 +1579,17 @@ mozilla::ipc::IPCResult BrowserChild::RecvRealMouseMoveEvent(
      const uint64_t& aInputBlockId) {
    MOZ_ASSERT(!aMouseEvent.AsPointerEvent());
    MOZ_ASSERT(!aMouseEvent.AsDragEvent());
@@ -1352,9 +1195,9 @@ index b64ef6ba12..d8ae073baa 100644
      CoalescedMouseData* data =
          mCoalescedMouseData.GetOrInsertNew(aMouseEvent.pointerId);
      MOZ_ASSERT(data);
-@@ -1819,6 +1829,21 @@ void BrowserChild::HandleRealMouseButtonEvent(
-   if (postLayerization) {
-     postLayerization->Register();
+@@ -1813,6 +1823,21 @@ void BrowserChild::HandleRealMouseButtonEvent(
+     // Inform parent process that this event was handled.
+     SendReplyMouseEvent(localEvent.DefaultPrevented(), aUUID);
    }
 +
 +  // Playwright: notify content that mouse event has been received and handled.
@@ -1375,10 +1218,10 @@ index b64ef6ba12..d8ae073baa 100644
  
  mozilla::ipc::IPCResult BrowserChild::RecvNormalPriorityRealMouseButtonEvent(
 diff --git a/dom/ipc/CoalescedMouseData.cpp b/dom/ipc/CoalescedMouseData.cpp
-index ac5a2b0502..b47ed1d4ac 100644
+index e7dfadcec3..9d962e8ccc 100644
 --- a/dom/ipc/CoalescedMouseData.cpp
 +++ b/dom/ipc/CoalescedMouseData.cpp
-@@ -94,6 +94,9 @@ bool CoalescedMouseData::CanCoalesce(const WidgetMouseEvent& aMouseMoveEvent,
+@@ -100,6 +100,9 @@ bool CoalescedMouseData::CanCoalesce(const WidgetMouseEvent& aMouseMoveEvent,
        mCoalescedInputEvent->mButtons != aMouseMoveEvent.mButtons ||
        mCoalescedInputEvent->mMovement.isSome() !=
            aMouseMoveEvent.mMovement.isSome() ||
@@ -1389,7 +1232,7 @@ index ac5a2b0502..b47ed1d4ac 100644
      return false;
    }
 diff --git a/dom/media/systemservices/video_engine/desktop_capture_impl.cc b/dom/media/systemservices/video_engine/desktop_capture_impl.cc
-index 9e1086527c..4357efe79a 100644
+index e7d5054a78..506c7274de 100644
 --- a/dom/media/systemservices/video_engine/desktop_capture_impl.cc
 +++ b/dom/media/systemservices/video_engine/desktop_capture_impl.cc
 @@ -52,9 +52,10 @@ namespace webrtc {
@@ -1405,7 +1248,7 @@ index 9e1086527c..4357efe79a 100644
  }
  
  static DesktopCaptureOptions CreateDesktopCaptureOptions() {
-@@ -154,8 +155,10 @@ static std::unique_ptr<DesktopCapturer> CreateTabCapturer(
+@@ -155,8 +156,10 @@ static std::unique_ptr<DesktopCapturer> CreateTabCapturer(
  
  static std::unique_ptr<DesktopCapturer> CreateDesktopCapturerAndThread(
      CaptureDeviceType aDeviceType, DesktopCapturer::SourceId aSourceId,
@@ -1417,7 +1260,7 @@ index 9e1086527c..4357efe79a 100644
    auto ensureThread = [&]() {
      if (*aOutThread) {
        return *aOutThread;
-@@ -253,7 +256,8 @@ static std::unique_ptr<DesktopCapturer> CreateDesktopCapturerAndThread(
+@@ -254,7 +257,8 @@ static std::unique_ptr<DesktopCapturer> CreateDesktopCapturerAndThread(
  
  DesktopCaptureImpl::DesktopCaptureImpl(int32_t aCaptureId,
                                         const char* aUniqueId,
@@ -1427,7 +1270,7 @@ index 9e1086527c..4357efe79a 100644
      : mTrackingId(mozilla::TrackingId(CaptureEngineToTrackingSourceStr([&] {
                                          switch (aType) {
                                            case CaptureDeviceType::Screen:
-@@ -269,6 +273,7 @@ DesktopCaptureImpl::DesktopCaptureImpl(int32_t aCaptureId,
+@@ -270,6 +274,7 @@ DesktopCaptureImpl::DesktopCaptureImpl(int32_t aCaptureId,
                                        aCaptureId)),
        mDeviceUniqueId(aUniqueId),
        mDeviceType(aType),
@@ -1435,7 +1278,7 @@ index 9e1086527c..4357efe79a 100644
        mControlThread(mozilla::GetCurrentSerialEventTarget()),
        mNextFrameMinimumTime(Timestamp::Zero()),
        mCallback("DesktopCaptureImpl::mCallback"),
-@@ -290,6 +295,35 @@ void DesktopCaptureImpl::DeRegisterCaptureDataCallback() {
+@@ -291,6 +296,35 @@ void DesktopCaptureImpl::DeRegisterCaptureDataCallback() {
    *callback = nullptr;
  }
  
@@ -1471,7 +1314,7 @@ index 9e1086527c..4357efe79a 100644
  int32_t DesktopCaptureImpl::SetCaptureRotation(VideoRotation aRotation) {
    MOZ_ASSERT_UNREACHABLE("Unused");
    return -1;
-@@ -311,7 +345,7 @@ int32_t DesktopCaptureImpl::StartCapture(
+@@ -312,7 +346,7 @@ int32_t DesktopCaptureImpl::StartCapture(
      mRequestedCapability = mozilla::Some(aCapability);
      MOZ_ALWAYS_SUCCEEDS(mCaptureThread->Dispatch(
          NS_NewRunnableFunction("DesktopCaptureImpl::UpdateOnThread",
@@ -1480,7 +1323,7 @@ index 9e1086527c..4357efe79a 100644
                                   UpdateOnThread(maxFps);
                                 })));
      return 0;
-@@ -335,7 +369,7 @@ int32_t DesktopCaptureImpl::StartCapture(
+@@ -336,7 +370,7 @@ int32_t DesktopCaptureImpl::StartCapture(
      return -1;
    }
    std::unique_ptr capturer = CreateDesktopCapturerAndThread(
@@ -1489,7 +1332,7 @@ index 9e1086527c..4357efe79a 100644
  
    MOZ_ASSERT(!capturer == !mCaptureThread);
    if (!capturer) {
-@@ -347,7 +381,7 @@ int32_t DesktopCaptureImpl::StartCapture(
+@@ -348,7 +382,7 @@ int32_t DesktopCaptureImpl::StartCapture(
  
    MOZ_ALWAYS_SUCCEEDS(mCaptureThread->Dispatch(NS_NewRunnableFunction(
        "DesktopCaptureImpl::InitOnThread",
@@ -1498,7 +1341,7 @@ index 9e1086527c..4357efe79a 100644
         maxFps]() mutable { InitOnThread(std::move(capturer), maxFps); })));
  
    return 0;
-@@ -445,6 +479,15 @@ void DesktopCaptureImpl::OnCaptureResult(DesktopCapturer::Result aResult,
+@@ -446,6 +480,15 @@ void DesktopCaptureImpl::OnCaptureResult(DesktopCapturer::Result aResult,
    frameInfo.height = aFrame->size().height();
    frameInfo.videoType = VideoType::kARGB;
  
@@ -1665,7 +1508,7 @@ index d1cf4b188f..dba6adb997 100644
  
    return aGlobalOrNull;
 diff --git a/dom/security/nsCSPUtils.cpp b/dom/security/nsCSPUtils.cpp
-index 11de03cf6e..51e5abd2ee 100644
+index 0dc11352ab..a6c6bbe46e 100644
 --- a/dom/security/nsCSPUtils.cpp
 +++ b/dom/security/nsCSPUtils.cpp
 @@ -31,6 +31,7 @@
@@ -1712,7 +1555,7 @@ index 584d39da5f..65eb701435 100644
     * returned quads are further translated relative to the window
     * origin -- which is not the layout origin. Further translation
 diff --git a/dom/webidl/Window.webidl b/dom/webidl/Window.webidl
-index 36207ca996..6d4116755b 100644
+index 2991ac45ad..558d7c4ed8 100644
 --- a/dom/webidl/Window.webidl
 +++ b/dom/webidl/Window.webidl
 @@ -400,6 +400,8 @@ dictionary SynthesizeMouseEventData : SynthesizeEventData {
@@ -1721,10 +1564,10 @@ index 36207ca996..6d4116755b 100644
    long movementY;
 +  // Juggler event identifier for tracking events across processes.
 +  unsigned long jugglerEventId = 0;
- };
- 
- // Mozilla-specific stuff
-@@ -438,6 +440,8 @@ dictionary SynthesizeEventOptions {
+   // Command (for WidgetCommandEvent) to execute as the default action for the click.
+   // Can only be specified from the parent process.
+   DOMString command = "";
+@@ -441,6 +443,8 @@ dictionary SynthesizeEventOptions {
    // Set this to true to ensure that the event is dispatched to this DOM window
    // or one of its children.
    boolean toWindow = false;
@@ -1734,10 +1577,10 @@ index 36207ca996..6d4116755b 100644
    boolean isDOMEventSynthesized = true;
  };
 diff --git a/dom/workers/RuntimeService.cpp b/dom/workers/RuntimeService.cpp
-index d9b4a1e916..6fa5d3e343 100644
+index 1d041a62f2..a0a7e9ed90 100644
 --- a/dom/workers/RuntimeService.cpp
 +++ b/dom/workers/RuntimeService.cpp
-@@ -1316,7 +1316,6 @@ bool RuntimeService::RegisterWorker(WorkerPrivate& aWorkerPrivate) {
+@@ -1317,7 +1317,6 @@ bool RuntimeService::RegisterWorker(WorkerPrivate& aWorkerPrivate) {
        }
  
        // The navigator overridden properties should have already been read.
@@ -1745,7 +1588,7 @@ index d9b4a1e916..6fa5d3e343 100644
        Navigator::GetAcceptLanguages(mNavigatorProperties.mLanguages, nullptr);
        mNavigatorPropertiesLoaded = true;
      }
-@@ -2012,6 +2011,13 @@ void RuntimeService::UpdateTimezoneOverrideForWorkers(
+@@ -2013,6 +2012,13 @@ void RuntimeService::UpdateTimezoneOverrideForWorkers(
    }
  }
  
@@ -1759,7 +1602,7 @@ index d9b4a1e916..6fa5d3e343 100644
  template <typename Func>
  void RuntimeService::BroadcastAllWorkers(const Func& aFunc) {
    AssertIsOnMainThread();
-@@ -2602,6 +2608,14 @@ void UpdateTimezoneOverrideForWorkers(const nsPIDOMWindowInner& aWindow,
+@@ -2613,6 +2619,14 @@ void UpdateTimezoneOverrideForWorkers(const nsPIDOMWindowInner& aWindow,
    }
  }
  
@@ -1787,51 +1630,6 @@ index f4c9fc969b..576e9ffab3 100644
    NavigatorProperties GetNavigatorProperties() const {
      MutexAutoLock lock(mMutex);
      return mNavigatorProperties;
-diff --git a/dom/workers/ScriptLoader.cpp b/dom/workers/ScriptLoader.cpp
-index ed67c4033f..aac9ed6bf6 100644
---- a/dom/workers/ScriptLoader.cpp
-+++ b/dom/workers/ScriptLoader.cpp
-@@ -1166,6 +1166,14 @@ bool WorkerScriptLoader::EvaluateScript(JSContext* aCx,
-   mWorkerRef->Private()->AssertIsOnWorkerThread();
-   MOZ_ASSERT(!IsDynamicImport(aRequest));
- 
-+  // ----- Playwright begin -----
-+  ++mEvaluatingScriptCount;
-+  auto decrementEvaluatingCount = MakeScopeExit([&] {
-+    MOZ_ASSERT(mEvaluatingScriptCount > 0);
-+    --mEvaluatingScriptCount;
-+  });
-+  // ----- Playwright end -------
-+
-   WorkerLoadContext* loadContext = aRequest->GetWorkerLoadContext();
- 
-   NS_ASSERTION(!loadContext->mChannel, "Should no longer have a channel!");
-diff --git a/dom/workers/ScriptLoader.h b/dom/workers/ScriptLoader.h
-index 6ea3f0a9ed..496b805f19 100644
---- a/dom/workers/ScriptLoader.h
-+++ b/dom/workers/ScriptLoader.h
-@@ -157,6 +157,10 @@ class WorkerScriptLoader : public JS::loader::ScriptLoaderInterface,
-   bool mExecutionAborted = false;
-   bool mMutedErrorFlag = false;
- 
-+  // ----- Playwright begin -----
-+  uint32_t mEvaluatingScriptCount = 0;
-+  // ----- Playwright end -------
-+
-   // Count of loading module requests. mLoadingRequests doesn't keep track of
-   // child module requests.
-   // This member should be accessed on worker thread.
-@@ -228,7 +232,9 @@ class WorkerScriptLoader : public JS::loader::ScriptLoaderInterface,
-   bool ProcessPendingRequests(JSContext* aCx);
- 
-   bool AllScriptsExecuted() {
--    return mLoadingRequests.isEmpty() && mLoadedRequests.isEmpty();
-+    // https://github.com/microsoft/playwright/issues/42565
-+    return mEvaluatingScriptCount == 0 && mLoadingRequests.isEmpty() &&
-+           mLoadedRequests.isEmpty();
-   }
- 
-   bool IsDebuggerScript() const { return mWorkerScriptType == DebuggerScript; }
 diff --git a/dom/workers/WorkerCommon.h b/dom/workers/WorkerCommon.h
 index 79f09daf92..b921254ac2 100644
 --- a/dom/workers/WorkerCommon.h
@@ -1846,7 +1644,7 @@ index 79f09daf92..b921254ac2 100644
  
  bool IsWorkerGlobal(JSObject* global);
 diff --git a/dom/workers/WorkerPrivate.cpp b/dom/workers/WorkerPrivate.cpp
-index dc8cf21523..8ec2188c13 100644
+index 2e9a51d2b1..cba6b81f17 100644
 --- a/dom/workers/WorkerPrivate.cpp
 +++ b/dom/workers/WorkerPrivate.cpp
 @@ -749,6 +749,18 @@ class UpdateTimezoneOverrideRunnable final : public WorkerThreadRunnable {
@@ -1868,7 +1666,7 @@ index dc8cf21523..8ec2188c13 100644
  class UpdateLanguagesRunnable final : public WorkerThreadRunnable {
    nsTArray<nsString> mLanguages;
  
-@@ -2425,6 +2437,16 @@ void WorkerPrivate::UpdateContextOptions(
+@@ -2382,6 +2394,16 @@ void WorkerPrivate::UpdateContextOptions(
    }
  }
  
@@ -1885,7 +1683,7 @@ index dc8cf21523..8ec2188c13 100644
  void WorkerPrivate::UpdateLanguages(const nsTArray<nsString>& aLanguages) {
    AssertIsOnParentThread();
  
-@@ -6401,6 +6423,15 @@ void WorkerPrivate::UpdateTimezoneOverrideInternal(JSContext* aCx,
+@@ -6393,6 +6415,15 @@ void WorkerPrivate::UpdateTimezoneOverrideInternal(JSContext* aCx,
    }
  }
  
@@ -1902,10 +1700,10 @@ index dc8cf21523..8ec2188c13 100644
      const nsTArray<nsString>& aLanguages) {
    WorkerGlobalScope* globalScope = GlobalScope();
 diff --git a/dom/workers/WorkerPrivate.h b/dom/workers/WorkerPrivate.h
-index ec35bf6331..4a2be53538 100644
+index c5b0b1232e..5c013b00fd 100644
 --- a/dom/workers/WorkerPrivate.h
 +++ b/dom/workers/WorkerPrivate.h
-@@ -462,6 +462,8 @@ class WorkerPrivate final
+@@ -501,6 +501,8 @@ class WorkerPrivate final
    void UpdateTimezoneOverrideInternal(JSContext* aCx,
                                        const nsAString& aTimezone);
  
@@ -1914,7 +1712,7 @@ index ec35bf6331..4a2be53538 100644
    void UpdateLanguagesInternal(const nsTArray<nsString>& aLanguages);
  
    void UpdateLanguageOverrideInternal(
-@@ -1168,6 +1170,8 @@ class WorkerPrivate final
+@@ -1213,6 +1215,8 @@ class WorkerPrivate final
  
    void UpdateTimezoneOverride(const nsAString& aTimezone);
  
@@ -1924,18 +1722,10 @@ index ec35bf6331..4a2be53538 100644
  
    void UpdateLanguageOverride(const nsACString& aLanguageOverride,
 diff --git a/intl/components/src/TimeZone.cpp b/intl/components/src/TimeZone.cpp
-index a360ddb39e..687375f501 100644
+index 4227777cd6..0cc31a497c 100644
 --- a/intl/components/src/TimeZone.cpp
 +++ b/intl/components/src/TimeZone.cpp
-@@ -16,6 +16,7 @@
- 
- namespace mozilla::intl {
- 
-+
- /* static */
- Result<UniquePtr<TimeZone>, ICUError> TimeZone::TryCreate(
-     Maybe<Span<const char>> aTimeZoneOverride) {
-@@ -327,6 +328,13 @@ static ICUResult SetDefaultTimeZone(TimeZoneIdentifierVector& timeZone) {
+@@ -421,6 +421,13 @@ static ICUResult SetDefaultTimeZone(TimeZoneIdentifierVector& timeZone) {
  }
  #endif
  
@@ -1950,10 +1740,10 @@ index a360ddb39e..687375f501 100644
      Span<const char> aTimeZone) {
  #if MOZ_INTL_USE_ICU_CPP_TIMEZONE
 diff --git a/intl/components/src/TimeZone.h b/intl/components/src/TimeZone.h
-index 34acc89341..e2f9675edd 100644
+index 4b26cddfb7..61f409215f 100644
 --- a/intl/components/src/TimeZone.h
 +++ b/intl/components/src/TimeZone.h
-@@ -191,6 +191,8 @@ class TimeZone final {
+@@ -214,6 +214,8 @@ class TimeZone final {
      return FillBufferWithICUCall(aBuffer, ucal_getHostTimeZone);
    }
  
@@ -1976,7 +1766,7 @@ index c36ea65ae6..55c8db661d 100644
  inline ClippedTime TimeClip(double time);
  
 diff --git a/js/src/vm/DateTime.cpp b/js/src/vm/DateTime.cpp
-index 123965cf4b..57e8f2e9e0 100644
+index 51d1d54ee7..a358ad1bf5 100644
 --- a/js/src/vm/DateTime.cpp
 +++ b/js/src/vm/DateTime.cpp
 @@ -163,7 +163,7 @@ static int32_t UTCToLocalStandardOffsetSeconds() {
@@ -2043,7 +1833,7 @@ index 123965cf4b..57e8f2e9e0 100644
  
  js::DateTimeInfo::~DateTimeInfo() = default;
  
-@@ -588,9 +561,9 @@ static mozilla::UniquePtr<mozilla::intl::TimeZone> AliasLegacyPOSIXTimeZone(
+@@ -543,9 +516,9 @@ bool js::DateTimeInfo::internalTimeZoneId(TimeZoneIdentifierVector& result) {
  mozilla::intl::TimeZone* js::DateTimeInfo::timeZone() {
    if (!timeZone_) {
      mozilla::Maybe<mozilla::Span<const char>> timeZoneOverride;
@@ -2055,7 +1845,7 @@ index 123965cf4b..57e8f2e9e0 100644
      }
  
      auto timeZone = mozilla::intl::TimeZone::TryCreate(timeZoneOverride);
-@@ -598,7 +571,7 @@ mozilla::intl::TimeZone* js::DateTimeInfo::timeZone() {
+@@ -553,7 +526,7 @@ mozilla::intl::TimeZone* js::DateTimeInfo::timeZone() {
      // If a time zone override was specified, but couldn't be resolved to a
      // valid time zone, then we ignore the override request and instead use the
      // system default time zone.
@@ -2064,7 +1854,7 @@ index 123965cf4b..57e8f2e9e0 100644
        timeZone = mozilla::intl::TimeZone::TryCreate();
      }
  
-@@ -635,10 +608,24 @@ void js::ResetTimeZoneInternal(ResetTimeZoneMode mode) {
+@@ -590,10 +563,24 @@ void js::ResetTimeZoneInternal(ResetTimeZoneMode mode) {
    js::DateTimeInfo::resetTimeZone(mode);
  }
  
@@ -2089,7 +1879,7 @@ index 123965cf4b..57e8f2e9e0 100644
  #if JS_HAS_INTL_API
  #  if defined(XP_WIN)
  static bool IsOlsonCompatibleWindowsTimeZoneId(std::string_view tz) {
-@@ -852,9 +839,17 @@ static bool ReadTimeZoneLink(std::string_view tz,
+@@ -807,9 +794,17 @@ static bool ReadTimeZoneLink(std::string_view tz,
  
  void js::DateTimeInfo::internalResyncICUDefaultTimeZone() {
  #if JS_HAS_INTL_API
@@ -2177,10 +1967,10 @@ index 2fb6b9c281..41b0c5be27 100644
  
    void internalResyncICUDefaultTimeZone();
 diff --git a/js/src/vm/Realm.cpp b/js/src/vm/Realm.cpp
-index 645c232a39..e2ede37c86 100644
+index ec395653db..1369e2af2d 100644
 --- a/js/src/vm/Realm.cpp
 +++ b/js/src/vm/Realm.cpp
-@@ -590,22 +590,10 @@ void Realm::setLocaleOverride(const char* locale) {
+@@ -594,22 +594,10 @@ void Realm::setLocaleOverride(const char* locale) {
  }
  
  js::DateTimeInfo* Realm::getDateTimeInfo() {
@@ -2259,10 +2049,10 @@ index eaaf69687f..6f965a110d 100644
        // No boxes to return
        return;
 diff --git a/layout/base/PresShell.cpp b/layout/base/PresShell.cpp
-index ca58605fd2..3731836994 100644
+index e43aa8d11a..bab69b5510 100644
 --- a/layout/base/PresShell.cpp
 +++ b/layout/base/PresShell.cpp
-@@ -12028,7 +12028,9 @@ bool PresShell::ComputeActiveness() const {
+@@ -12073,7 +12073,9 @@ bool PresShell::ComputeActiveness() const {
      if (!browserChild->IsVisible()) {
        MOZ_LOG(gLog, LogLevel::Debug,
                (" > BrowserChild %p is not visible", browserChild));
@@ -2274,10 +2064,10 @@ index ca58605fd2..3731836994 100644
  
      // If the browser is visible but just due to be preserving layers
 diff --git a/layout/base/nsLayoutUtils.cpp b/layout/base/nsLayoutUtils.cpp
-index ef125f0123..98152b5bc0 100644
+index 79e22a5b0f..5fca3aa138 100644
 --- a/layout/base/nsLayoutUtils.cpp
 +++ b/layout/base/nsLayoutUtils.cpp
-@@ -701,6 +701,10 @@ bool nsLayoutUtils::AllowZoomingForDocument(const Document* aDocument) {
+@@ -702,6 +702,10 @@ bool nsLayoutUtils::AllowZoomingForDocument(const Document* aDocument) {
        !aDocument->GetPresShell()->AsyncPanZoomEnabled()) {
      return false;
    }
@@ -2288,7 +2078,7 @@ index ef125f0123..98152b5bc0 100644
    // True if we allow zooming for all documents on this platform, or if we are
    // in RDM.
    BrowsingContext* bc = aDocument->GetBrowsingContext();
-@@ -9964,6 +9968,9 @@ void nsLayoutUtils::ComputeSystemFont(nsFont* aSystemFont,
+@@ -9973,6 +9977,9 @@ void nsLayoutUtils::ComputeSystemFont(nsFont* aSystemFont,
  
  /* static */
  bool nsLayoutUtils::ShouldHandleMetaViewport(const Document* aDocument) {
@@ -2299,10 +2089,10 @@ index ef125f0123..98152b5bc0 100644
    return StaticPrefs::dom_meta_viewport_enabled() || (bc && bc->InRDMPane());
  }
 diff --git a/layout/style/GeckoBindings.h b/layout/style/GeckoBindings.h
-index 70d8ab0a4d..40b4c2fa85 100644
+index c24b1e281a..9f63cd1434 100644
 --- a/layout/style/GeckoBindings.h
 +++ b/layout/style/GeckoBindings.h
-@@ -598,6 +598,7 @@ float Gecko_MediaFeatures_GetResolution(const mozilla::dom::Document*);
+@@ -553,6 +553,7 @@ float Gecko_MediaFeatures_GetResolution(const mozilla::dom::Document*);
  bool Gecko_MediaFeatures_PrefersReducedMotion(const mozilla::dom::Document*);
  bool Gecko_MediaFeatures_PrefersReducedTransparency(
      const mozilla::dom::Document*);
@@ -2311,7 +2101,7 @@ index 70d8ab0a4d..40b4c2fa85 100644
  mozilla::StylePrefersContrast Gecko_MediaFeatures_PrefersContrast(
      const mozilla::dom::Document*);
 diff --git a/layout/style/nsMediaFeatures.cpp b/layout/style/nsMediaFeatures.cpp
-index 1f9613b8cd..1fb108ea92 100644
+index bc737614fe..cca25199f2 100644
 --- a/layout/style/nsMediaFeatures.cpp
 +++ b/layout/style/nsMediaFeatures.cpp
 @@ -274,25 +274,7 @@ bool Gecko_MediaFeatures_MatchesPlatform(StylePlatform aPlatform) {
@@ -2341,32 +2131,35 @@ index 1f9613b8cd..1fb108ea92 100644
  }
  
  bool Gecko_MediaFeatures_PrefersReducedTransparency(const Document* aDocument) {
-@@ -322,6 +304,20 @@ bool Gecko_MediaFeatures_MacRTL(const Document* aDocument) {
+@@ -322,11 +304,7 @@ bool Gecko_MediaFeatures_MacRTL(const Document* aDocument) {
  // as a signal.
  StylePrefersContrast Gecko_MediaFeatures_PrefersContrast(
      const Document* aDocument) {
-+  if (auto* bc = aDocument->GetBrowsingContext()) {
-+    switch (bc->Top()->PrefersContrastOverride()) {
-+      case dom::PrefersContrastOverride::No_preference:
-+        return StylePrefersContrast::NoPreference;
-+      case dom::PrefersContrastOverride::Less:
-+        return StylePrefersContrast::Less;
-+      case dom::PrefersContrastOverride::More:
-+        return StylePrefersContrast::More;
-+      case dom::PrefersContrastOverride::Custom:
-+        return StylePrefersContrast::Custom;
-+    }
-+  }
-+  
-+  
-   if (aDocument->ShouldResistFingerprinting(RFPTarget::CSSPrefersContrast)) {
-     return StylePrefersContrast::NoPreference;
+-  if (aDocument->ShouldResistFingerprinting(RFPTarget::CSSPrefersContrast)) {
+-    return StylePrefersContrast::NoPreference;
+-  }
+-
+-  // Check for DevTools override first
++  // Emulation wins over resistFingerprinting, as for the other media features.
+   if (dom::BrowsingContext* bc = aDocument->GetBrowsingContext()) {
+     auto* top = bc->Top();
+     switch (top->GetPrefersContrastOverride()) {
+@@ -343,6 +321,10 @@ StylePrefersContrast Gecko_MediaFeatures_PrefersContrast(
+     }
    }
+ 
++  if (aDocument->ShouldResistFingerprinting(RFPTarget::CSSPrefersContrast)) {
++    return StylePrefersContrast::NoPreference;
++  }
++
+   const auto& prefs = PreferenceSheet::PrefsFor(*aDocument);
+   if (!prefs.mUseAccessibilityTheme && prefs.mUseDocumentColors) {
+     return StylePrefersContrast::NoPreference;
 diff --git a/netwerk/base/LoadInfo.cpp b/netwerk/base/LoadInfo.cpp
-index 9d64a00363..43798899d7 100644
+index 2290271ae2..1ca28c5eb6 100644
 --- a/netwerk/base/LoadInfo.cpp
 +++ b/netwerk/base/LoadInfo.cpp
-@@ -2141,4 +2141,16 @@ void LoadInfo::UpdateParentAddressSpaceInfo() {
+@@ -2116,4 +2116,16 @@ void LoadInfo::UpdateParentAddressSpaceInfo() {
    }
  }
  
@@ -2384,10 +2177,10 @@ index 9d64a00363..43798899d7 100644
 +
  }  // namespace mozilla::net
 diff --git a/netwerk/base/LoadInfo.h b/netwerk/base/LoadInfo.h
-index a6a44ac715..1fbbf4dd73 100644
+index 4e547c0421..66cbd915a5 100644
 --- a/netwerk/base/LoadInfo.h
 +++ b/netwerk/base/LoadInfo.h
-@@ -519,6 +519,8 @@ class LoadInfo final : public nsILoadInfo {
+@@ -522,6 +522,8 @@ class LoadInfo final : public nsILoadInfo {
        dom::UserNavigationInvolvement::None;
  
    bool mSkipHTTPSUpgrade = false;
@@ -2417,10 +2210,10 @@ index 0cba545500..d4d68b981a 100644
  }  // namespace net
  }  // namespace mozilla
 diff --git a/netwerk/base/nsILoadInfo.idl b/netwerk/base/nsILoadInfo.idl
-index a3e7384515..86327e3e85 100644
+index e0dfac7601..36bbc3a759 100644
 --- a/netwerk/base/nsILoadInfo.idl
 +++ b/netwerk/base/nsILoadInfo.idl
-@@ -1748,4 +1748,6 @@ interface nsILoadInfo : nsISupports
+@@ -1760,4 +1760,6 @@ interface nsILoadInfo : nsISupports
        return static_cast<mozilla::dom::UserNavigationInvolvement>(userNavigationInvolvement);
      }
  %}
@@ -2449,10 +2242,10 @@ index 3654f3ed20..f685e7668a 100644
       * Set the status and reason for the forthcoming synthesized response.
       * Multiple calls overwrite existing values.
 diff --git a/netwerk/ipc/DocumentLoadListener.cpp b/netwerk/ipc/DocumentLoadListener.cpp
-index 10b16322a4..fd059098be 100644
+index a8eaa2cf81..d933a2b144 100644
 --- a/netwerk/ipc/DocumentLoadListener.cpp
 +++ b/netwerk/ipc/DocumentLoadListener.cpp
-@@ -205,6 +205,7 @@ static auto CreateDocumentLoadInfo(CanonicalBrowsingContext* aBrowsingContext,
+@@ -220,6 +220,7 @@ static auto CreateDocumentLoadInfo(CanonicalBrowsingContext* aBrowsingContext,
        aLoadState->GetTextDirectiveUserActivation() ||
        aLoadState->HasLoadFlags(nsIWebNavigation::LOAD_FLAGS_FROM_EXTERNAL));
    loadInfo->SetIsMetaRefresh(aLoadState->IsMetaRefresh());
@@ -2461,10 +2254,10 @@ index 10b16322a4..fd059098be 100644
    return loadInfo.forget();
  }
 diff --git a/netwerk/protocol/http/InterceptedHttpChannel.cpp b/netwerk/protocol/http/InterceptedHttpChannel.cpp
-index 551ed5ba8e..60812a86d7 100644
+index 1ffb95f200..fea06e884e 100644
 --- a/netwerk/protocol/http/InterceptedHttpChannel.cpp
 +++ b/netwerk/protocol/http/InterceptedHttpChannel.cpp
-@@ -735,10 +735,33 @@ NS_IMPL_ISUPPORTS(ResetInterceptionHeaderVisitor, nsIHttpHeaderVisitor)
+@@ -738,10 +738,33 @@ NS_IMPL_ISUPPORTS(ResetInterceptionHeaderVisitor, nsIHttpHeaderVisitor)
  
  }  // anonymous namespace
  
@@ -2498,9 +2291,9 @@ index 551ed5ba8e..60812a86d7 100644
    if (mCanceled) {
      return mStatus;
    }
-@@ -1162,11 +1185,18 @@ InterceptedHttpChannel::OnStartRequest(nsIRequest* aRequest) {
-     GetCallback(mProgressSink);
+@@ -1166,11 +1189,18 @@ InterceptedHttpChannel::OnStartRequest(nsIRequest* aRequest) {
    }
+   mHasProgressSink = !!mProgressSink;
  
 +  // Playwright: main requests in firefox do not have loading principal.
 +  // As they are intercepted by Playwright, they don't have
@@ -2518,10 +2311,10 @@ index 551ed5ba8e..60812a86d7 100644
    if (mPump && mLoadFlags & LOAD_CALL_CONTENT_SNIFFERS) {
      RefPtr<nsInputStreamPump> pump(mPump);
 diff --git a/netwerk/protocol/http/InterceptedHttpChannel.h b/netwerk/protocol/http/InterceptedHttpChannel.h
-index ab440756a6..2ba8db7005 100644
+index 401fd2d321..b011177773 100644
 --- a/netwerk/protocol/http/InterceptedHttpChannel.h
 +++ b/netwerk/protocol/http/InterceptedHttpChannel.h
-@@ -89,6 +89,11 @@ class InterceptedHttpChannel final
+@@ -91,6 +91,11 @@ class InterceptedHttpChannel final
    Atomic<bool> mCallingStatusAndProgress;
    bool mInterceptionReset{false};
  
@@ -2533,130 +2326,6 @@ index ab440756a6..2ba8db7005 100644
    /**
     *  InterceptionTimeStamps is used to record the time stamps of the
     *  interception.
-diff --git a/netwerk/protocol/http/nsHttpChannel.cpp b/netwerk/protocol/http/nsHttpChannel.cpp
-index d17a57fd8b..b853659920 100644
---- a/netwerk/protocol/http/nsHttpChannel.cpp
-+++ b/netwerk/protocol/http/nsHttpChannel.cpp
-@@ -950,11 +950,9 @@ nsresult nsHttpChannel::OnBeforeConnect() {
-   // SecurityInfo.sys.mjs
-   mLoadInfo->SetHstsStatus(isSecureURI);
- 
--  RefPtr<mozilla::dom::BrowsingContext> bc;
--  mLoadInfo->GetBrowsingContext(getter_AddRefs(bc));
-   // If bypassing the cache and we're forced offline
-   // we can just return the error here.
--  if (bc && bc->Top()->GetForceOffline() &&
-+  if (IsForcedOffline() &&
-       BYPASS_LOCAL_CACHE(mLoadFlags, LoadPreferCacheLoadOverBypass())) {
-     return NS_ERROR_OFFLINE;
-   }
-@@ -1074,9 +1072,7 @@ nsresult nsHttpChannel::MaybeUseHTTPSRRForUpgrade(bool aShouldUpgrade,
-     return aStatus;
-   }
- 
--  RefPtr<mozilla::dom::BrowsingContext> bc;
--  mLoadInfo->GetBrowsingContext(getter_AddRefs(bc));
--  bool forceOffline = bc && bc->Top()->GetForceOffline();
-+  bool forceOffline = IsForcedOffline();
- 
-   if (mURI->SchemeIs("https") || aShouldUpgrade || !LoadUseHTTPSSVC() ||
-       forceOffline) {
-@@ -1554,15 +1550,14 @@ nsresult nsHttpChannel::ContinueConnect() {
-                      "CORS preflight must have been finished by the time we "
-                      "do the rest of ContinueConnect");
- 
--  RefPtr<mozilla::dom::BrowsingContext> bc;
--  mLoadInfo->GetBrowsingContext(getter_AddRefs(bc));
-+  bool isForcedOffline = IsForcedOffline();
- 
-   // we may or may not have a cache entry at this point
-   if (mCacheEntry) {
-     // read straight from the cache if possible...
-     if (CachedContentIsValid()) {
-       // If we're forced offline, and set to bypass the cache, return offline.
--      if (bc && bc->Top()->GetForceOffline() &&
-+      if (isForcedOffline &&
-           BYPASS_LOCAL_CACHE(mLoadFlags, LoadPreferCacheLoadOverBypass())) {
-         return NS_ERROR_OFFLINE;
-       }
-@@ -1604,7 +1599,7 @@ nsresult nsHttpChannel::ContinueConnect() {
-   }
- 
-   // We're about to hit the network. Don't if we're forced offline.
--  if (bc && bc->Top()->GetForceOffline()) {
-+  if (isForcedOffline) {
-     return NS_ERROR_OFFLINE;
-   }
- 
-@@ -1712,12 +1707,9 @@ void nsHttpChannel::SpeculativeConnect() {
-   // don't speculate if we are offline, when doing http upgrade (i.e.
-   // websockets bootstrap), or if we can't do keep-alive (because then we
-   // couldn't reuse the speculative connection anyhow).
--  RefPtr<mozilla::dom::BrowsingContext> bc;
--  mLoadInfo->GetBrowsingContext(getter_AddRefs(bc));
--
-   if (gIOService->IsOffline() || mUpgradeProtocolCallback ||
-       !(mCaps & NS_HTTP_ALLOW_KEEPALIVE) ||
--      (bc && bc->Top()->GetForceOffline())) {
-+      IsForcedOffline()) {
-     return;
-   }
- 
-@@ -5059,9 +5051,6 @@ nsresult nsHttpChannel::OpenCacheEntryInternal(bool isHttps) {
-   uint32_t cacheEntryOpenFlags;
-   bool offline = gIOService->IsOffline();
- 
--  RefPtr<mozilla::dom::BrowsingContext> bc;
--  mLoadInfo->GetBrowsingContext(getter_AddRefs(bc));
--
-   nsAutoCString cacheControlRequestHeader;
-   (void)mRequestHead.GetHeader(nsHttp::Cache_Control,
-                                cacheControlRequestHeader);
-@@ -5070,7 +5059,7 @@ nsresult nsHttpChannel::OpenCacheEntryInternal(bool isHttps) {
-     return NS_OK;
-   }
- 
--  bool forceOffline = bc && bc->Top()->GetForceOffline();
-+  bool forceOffline = IsForcedOffline();
-   if (offline || (mLoadFlags & INHIBIT_CACHING) || forceOffline) {
-     if (BYPASS_LOCAL_CACHE(mLoadFlags, LoadPreferCacheLoadOverBypass()) &&
-         !offline && !forceOffline) {
-@@ -8594,6 +8583,20 @@ void nsHttpChannel::MaybeStartDNSPrefetch() {
-   }
- }
- 
-+bool nsHttpChannel::IsForcedOffline() {
-+  RefPtr<mozilla::dom::BrowsingContext> bc;
-+  mLoadInfo->GetBrowsingContext(getter_AddRefs(bc));
-+  if (bc && bc->Top()->GetForceOffline())
-+    return true;
-+
-+  RefPtr<mozilla::dom::BrowsingContext> wbc;
-+  mLoadInfo->GetAssociatedBrowsingContext(getter_AddRefs(wbc));
-+  if (wbc && wbc->Top()->GetForceOffline())
-+    return true;
-+
-+  return false;
-+}
-+
- NS_IMETHODIMP
- nsHttpChannel::GetEncodedBodySize(uint64_t* aEncodedBodySize) {
-   if (mCacheEntry && !LoadCacheEntryIsWriteOnly()) {
-diff --git a/netwerk/protocol/http/nsHttpChannel.h b/netwerk/protocol/http/nsHttpChannel.h
-index cb5da1a630..b826374a2d 100644
---- a/netwerk/protocol/http/nsHttpChannel.h
-+++ b/netwerk/protocol/http/nsHttpChannel.h
-@@ -317,6 +317,10 @@ class nsHttpChannel final : public HttpBaseChannel,
-   void MaybeResolveProxyAndBeginConnect();
-   void MaybeStartDNSPrefetch();
- 
-+  // ---- Playwright begin
-+  bool IsForcedOffline();
-+  // ---- Playwright end
-+
-   // Based on the proxy configuration determine the strategy for resolving the
-   // end server host name.
-   nsIHttpChannelInternal::ProxyDNSStrategy ComputeProxyDNSStrategy();
 diff --git a/parser/html/nsHtml5TreeOpExecutor.cpp b/parser/html/nsHtml5TreeOpExecutor.cpp
 index 37d55ec1f1..9442455efc 100644
 --- a/parser/html/nsHtml5TreeOpExecutor.cpp
@@ -2706,10 +2375,10 @@ index 0000000000..040cbc972b
 +
 +#endif  // API_LOCATION_H_
 diff --git a/toolkit/components/browser/nsIWebBrowserChrome.idl b/toolkit/components/browser/nsIWebBrowserChrome.idl
-index 2a615b39bd..e1c3c86963 100644
+index 8c646556c5..b9e86f1602 100644
 --- a/toolkit/components/browser/nsIWebBrowserChrome.idl
 +++ b/toolkit/components/browser/nsIWebBrowserChrome.idl
-@@ -101,7 +101,8 @@ interface nsIWebBrowserChrome : nsISupports
+@@ -100,7 +100,8 @@ interface nsIWebBrowserChrome : nsISupports
      // matching on a combination of ordinary window features.
      const unsigned long CHROME_MEDIA_PIP              = 1 << 25;
  
@@ -2719,83 +2388,8 @@ index 2a615b39bd..e1c3c86963 100644
  
      const unsigned long CHROME_CENTER_SCREEN          = 1 << 27;
  
-diff --git a/toolkit/components/geolocation/GeolocationService.cpp b/toolkit/components/geolocation/GeolocationService.cpp
-index 70af7ec0c2..b416d24f61 100644
---- a/toolkit/components/geolocation/GeolocationService.cpp
-+++ b/toolkit/components/geolocation/GeolocationService.cpp
-@@ -52,11 +52,16 @@ NS_INTERFACE_MAP_END
- NS_IMPL_ADDREF(GeolocationService)
- NS_IMPL_RELEASE(GeolocationService)
- 
--nsresult GeolocationService::Init() {
-+nsresult GeolocationService::Init(bool isOverride) {
-   if (!StaticPrefs::geo_enabled()) {
-     return NS_ERROR_FAILURE;
-   }
- 
-+  if (isOverride) {
-+    mIsOverride = true;
-+    mHigherAccuracy = true;
-+  }
-+
-   if (XRE_IsContentProcess()) {
-     return NS_OK;
-   }
-@@ -135,6 +140,10 @@ nsresult GeolocationService::Init() {
-   return NS_OK;
- }
- 
-+bool GeolocationService::IsOverride() {
-+  return mIsOverride;
-+}
-+
- GeolocationService::~GeolocationService() = default;
- 
- NS_IMETHODIMP
-@@ -277,6 +286,10 @@ bool GeolocationService::HighAccuracyRequested() {
- }
- 
- void GeolocationService::UpdateAccuracy(bool aForceHigh) {
-+  if (mIsOverride) {
-+    return;
-+  }
-+
-   bool highRequired = aForceHigh || HighAccuracyRequested();
- 
-   if (XRE_IsContentProcess()) {
-diff --git a/toolkit/components/geolocation/GeolocationService.h b/toolkit/components/geolocation/GeolocationService.h
-index ab90326cca..2d9b99658c 100644
---- a/toolkit/components/geolocation/GeolocationService.h
-+++ b/toolkit/components/geolocation/GeolocationService.h
-@@ -42,7 +42,7 @@ class GeolocationService final : public nsIGeolocationService,
- 
-   GeolocationService() = default;
- 
--  nsresult Init();
-+  nsresult Init(bool isOverride = false);
- 
-   // Management of the Geolocation objects
-   void AddLocator(mozilla::dom::Geolocation* aLocator);
-@@ -67,6 +67,8 @@ class GeolocationService final : public nsIGeolocationService,
-   void UpdateAccuracy(bool aForceHigh = false);
-   bool HighAccuracyRequested();
- 
-+  bool IsOverride();
-+
-  private:
-   ~GeolocationService();
- 
-@@ -93,6 +95,8 @@ class GeolocationService final : public nsIGeolocationService,
-   // Nothing() if not being started, or a boolean reflecting the requested
-   // accuracy.
-   mozilla::Maybe<bool> mStarting;
-+
-+  bool mIsOverride = false;
- };
- 
- }  // namespace mozilla
 diff --git a/toolkit/components/startup/nsAppStartup.cpp b/toolkit/components/startup/nsAppStartup.cpp
-index 9bce71689e..647e5450a9 100644
+index 7d1c1f902a..5c817c30f0 100644
 --- a/toolkit/components/startup/nsAppStartup.cpp
 +++ b/toolkit/components/startup/nsAppStartup.cpp
 @@ -372,7 +372,7 @@ nsAppStartup::Quit(uint32_t aMode, int aExitCode) {
@@ -2807,26 +2401,11 @@ index 9bce71689e..647e5450a9 100644
        mediator->GetEnumerator(nullptr, getter_AddRefs(windowEnumerator));
        if (windowEnumerator) {
          bool more;
-diff --git a/toolkit/components/statusfilter/nsBrowserStatusFilter.cpp b/toolkit/components/statusfilter/nsBrowserStatusFilter.cpp
-index 2132f9777c..4f8010098a 100644
---- a/toolkit/components/statusfilter/nsBrowserStatusFilter.cpp
-+++ b/toolkit/components/statusfilter/nsBrowserStatusFilter.cpp
-@@ -180,8 +180,8 @@ nsBrowserStatusFilter::OnStateChange(nsIWebProgress* aWebProgress,
- }
- 
- NS_IMETHODIMP
--nsBrowserStatusFilter::OnProgressChange(nsIWebProgress* aWebProgress,
--                                        nsIRequest* aRequest,
-+nsBrowserStatusFilter::OnProgressChange(nsIWebProgress *aWebProgress,
-+                                        nsIRequest *aRequest,
-                                         int32_t aCurSelfProgress,
-                                         int32_t aMaxSelfProgress,
-                                         int32_t aCurTotalProgress,
 diff --git a/toolkit/components/windowwatcher/nsWindowWatcher.cpp b/toolkit/components/windowwatcher/nsWindowWatcher.cpp
-index a104433891..8c5bb49a53 100644
+index ade74ea01f..4725a220b2 100644
 --- a/toolkit/components/windowwatcher/nsWindowWatcher.cpp
 +++ b/toolkit/components/windowwatcher/nsWindowWatcher.cpp
-@@ -1902,8 +1902,14 @@ uint32_t nsWindowWatcher::CalculateChromeFlagsForContent(
+@@ -1901,8 +1901,14 @@ uint32_t nsWindowWatcher::CalculateChromeFlagsForContent(
      return nsIWebBrowserChrome::CHROME_DOCUMENT_PICTURE_IN_PICTURE_FLAGS;
    }
    *aIsPopupRequested = ShouldOpenPopup(aFeatures);
@@ -2844,10 +2423,10 @@ index a104433891..8c5bb49a53 100644
  
  /**
 diff --git a/toolkit/mozapps/update/UpdateService.sys.mjs b/toolkit/mozapps/update/UpdateService.sys.mjs
-index 164381ebc1..72e0443c5c 100644
+index 309e931f7e..63489afa01 100644
 --- a/toolkit/mozapps/update/UpdateService.sys.mjs
 +++ b/toolkit/mozapps/update/UpdateService.sys.mjs
-@@ -4061,6 +4061,8 @@ export class UpdateService {
+@@ -4062,6 +4062,8 @@ export class UpdateService {
    }
  
    get disabledForTesting() {
@@ -2857,10 +2436,10 @@ index 164381ebc1..72e0443c5c 100644
    }
  
 diff --git a/toolkit/toolkit.mozbuild b/toolkit/toolkit.mozbuild
-index c2ac333a4d..4d990c218d 100644
+index 2a7187af1e..7b3ffc4086 100644
 --- a/toolkit/toolkit.mozbuild
 +++ b/toolkit/toolkit.mozbuild
-@@ -153,6 +153,7 @@ if CONFIG["ENABLE_WEBDRIVER"]:
+@@ -154,6 +154,7 @@ if CONFIG["ENABLE_WEBDRIVER"]:
          "/remote",
          "/testing/firefox-ui",
          "/testing/marionette",
@@ -2904,7 +2483,7 @@ index b7c376eadc..4438577634 100644
    // Only run this code if LauncherProcessWin.h was included beforehand, thus
    // signalling that the hosting process should support launcher mode.
 diff --git a/uriloader/base/nsDocLoader.cpp b/uriloader/base/nsDocLoader.cpp
-index 524451a83e..a44b3c5da2 100644
+index e25ac2b962..73c1b3bd07 100644
 --- a/uriloader/base/nsDocLoader.cpp
 +++ b/uriloader/base/nsDocLoader.cpp
 @@ -886,6 +886,12 @@ void nsDocLoader::DocLoaderIsEmpty(bool aFlushLayout,
@@ -2921,7 +2500,7 @@ index 524451a83e..a44b3c5da2 100644
                // nsDocumentViewer::LoadComplete that doesn't do various things
                // that are not relevant here because this wasn't an actual
 diff --git a/uriloader/exthandler/nsExternalHelperAppService.cpp b/uriloader/exthandler/nsExternalHelperAppService.cpp
-index ccebdcc8fe..cede4e0ced 100644
+index bef8847298..7a64c421e5 100644
 --- a/uriloader/exthandler/nsExternalHelperAppService.cpp
 +++ b/uriloader/exthandler/nsExternalHelperAppService.cpp
 @@ -116,6 +116,8 @@
@@ -2946,7 +2525,7 @@ index ccebdcc8fe..cede4e0ced 100644
  nsresult nsExternalHelperAppService::GetFileTokenForPath(
      const char16_t* aPlatformAppPath, nsIFile** aFile) {
    nsDependentString platformAppPath(aPlatformAppPath);
-@@ -1569,7 +1577,12 @@ nsresult nsExternalAppHandler::SetUpTempFile(nsIChannel* aChannel) {
+@@ -1576,7 +1584,12 @@ nsresult nsExternalAppHandler::SetUpTempFile(nsIChannel* aChannel) {
    // Strip off the ".part" from mTempLeafName
    mTempLeafName.Truncate(mTempLeafName.Length() - std::size(".part") + 1);
  
@@ -2959,7 +2538,7 @@ index ccebdcc8fe..cede4e0ced 100644
    mSaver =
        do_CreateInstance(NS_BACKGROUNDFILESAVERSTREAMLISTENER_CONTRACTID, &rv);
    NS_ENSURE_SUCCESS(rv, rv);
-@@ -1753,7 +1766,36 @@ NS_IMETHODIMP nsExternalAppHandler::OnStartRequest(nsIRequest* request) {
+@@ -1760,7 +1773,36 @@ NS_IMETHODIMP nsExternalAppHandler::OnStartRequest(nsIRequest* request) {
      return NS_OK;
    }
  
@@ -2997,7 +2576,7 @@ index ccebdcc8fe..cede4e0ced 100644
    if (NS_FAILED(rv)) {
      nsresult transferError = rv;
  
-@@ -1815,6 +1857,9 @@ NS_IMETHODIMP nsExternalAppHandler::OnStartRequest(nsIRequest* request) {
+@@ -1822,6 +1864,9 @@ NS_IMETHODIMP nsExternalAppHandler::OnStartRequest(nsIRequest* request) {
  
    bool alwaysAsk = true;
    mMimeInfo->GetAlwaysAskBeforeHandling(&alwaysAsk);
@@ -3007,7 +2586,7 @@ index ccebdcc8fe..cede4e0ced 100644
    if (alwaysAsk) {
      // But we *don't* ask if this mimeInfo didn't come from
      // our user configuration datastore and the user has said
-@@ -2341,6 +2386,16 @@ nsExternalAppHandler::OnSaveComplete(nsIBackgroundFileSaver* aSaver,
+@@ -2348,6 +2393,16 @@ nsExternalAppHandler::OnSaveComplete(nsIBackgroundFileSaver* aSaver,
      NotifyTransfer(aStatus);
    }
  
@@ -3024,7 +2603,7 @@ index ccebdcc8fe..cede4e0ced 100644
    return NS_OK;
  }
  
-@@ -2826,6 +2881,15 @@ NS_IMETHODIMP nsExternalAppHandler::Cancel(nsresult aReason) {
+@@ -2832,6 +2887,15 @@ NS_IMETHODIMP nsExternalAppHandler::Cancel(nsresult aReason) {
      }
    }
  
@@ -3041,10 +2620,10 @@ index ccebdcc8fe..cede4e0ced 100644
    // OnStartRequest)
    mDialog = nullptr;
 diff --git a/uriloader/exthandler/nsExternalHelperAppService.h b/uriloader/exthandler/nsExternalHelperAppService.h
-index 477afd0a41..f2941eff52 100644
+index 4da2bc3a11..a5029acfb5 100644
 --- a/uriloader/exthandler/nsExternalHelperAppService.h
 +++ b/uriloader/exthandler/nsExternalHelperAppService.h
-@@ -302,6 +302,8 @@ class nsExternalHelperAppService : public nsIExternalHelperAppService,
+@@ -309,6 +309,8 @@ class nsExternalHelperAppService : public nsIExternalHelperAppService,
        mozilla::dom::BrowsingContext* aContentContext, bool aForceSave,
        nsIInterfaceRequestor* aWindowContext,
        nsIStreamListener** aStreamListener);
@@ -3053,7 +2632,7 @@ index 477afd0a41..f2941eff52 100644
  };
  
  /**
-@@ -500,6 +502,9 @@ class nsExternalAppHandler final : public nsIStreamListener,
+@@ -507,6 +509,9 @@ class nsExternalAppHandler final : public nsIStreamListener,
     * Upon successful return, both mTempFile and mSaver will be valid.
     */
    nsresult SetUpTempFile(nsIChannel* aChannel);
@@ -3135,10 +2714,10 @@ index 777157e17e..50cf4bfffc 100644
  }
  #endif
 diff --git a/widget/MouseEvents.h b/widget/MouseEvents.h
-index e0e3b70f71..251c024381 100644
+index 7eb31b72fb..1edc797649 100644
 --- a/widget/MouseEvents.h
 +++ b/widget/MouseEvents.h
-@@ -507,6 +507,9 @@ class WidgetMouseEvent : public WidgetMouseEventBase,
+@@ -532,6 +532,9 @@ class WidgetMouseEvent : public WidgetMouseEventBase,
    // Otherwise, this must be 0.
    uint32_t mClickCount = 0;
  
@@ -3148,7 +2727,7 @@ index e0e3b70f71..251c024381 100644
    // Whether the event should ignore scroll frame bounds during dispatch.
    bool mIgnoreRootScrollFrame = false;
  
-@@ -554,6 +557,7 @@ class WidgetMouseEvent : public WidgetMouseEventBase,
+@@ -579,6 +582,7 @@ class WidgetMouseEvent : public WidgetMouseEventBase,
      mContextMenuTrigger = aEvent.mContextMenuTrigger;
      mExitFrom = aEvent.mExitFrom;
      mClickCount = aEvent.mClickCount;
@@ -3330,7 +2909,7 @@ index 5505c26f1d..68e7eb1518 100644
  
  }  // namespace widget
 diff --git a/widget/headless/HeadlessWidget.cpp b/widget/headless/HeadlessWidget.cpp
-index e6c4d1ed2c..0979e7f0a4 100644
+index b36fc4141c..52088d6c9e 100644
 --- a/widget/headless/HeadlessWidget.cpp
 +++ b/widget/headless/HeadlessWidget.cpp
 @@ -113,6 +113,8 @@ void HeadlessWidget::Destroy() {
@@ -3376,7 +2955,7 @@ index 1031bf358b..b9f4166887 100644
    ~HeadlessWidget();
    bool mEnabled;
 diff --git a/widget/nsGUIEventIPC.h b/widget/nsGUIEventIPC.h
-index 2ecd780355..0f7ff0eb03 100644
+index 41476f14bd..fafaff81cc 100644
 --- a/widget/nsGUIEventIPC.h
 +++ b/widget/nsGUIEventIPC.h
 @@ -316,6 +316,7 @@ struct ParamTraits<mozilla::WidgetMouseEvent> {
