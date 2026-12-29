@@ -44,16 +44,16 @@ classifiers = [
     "Topic :: Software Development :: Libraries :: Python Modules",
 ]
 dependencies = [
-    "camoucore==0.9.4",
+    "camoucore==0.10.0",
 ]
 
 [project.optional-dependencies]
 geoip = [
-    "camoucore[geoip]==0.9.4",
+    "camoucore[geoip]==0.10.0",
 ]
 # Camoucat Pro: synced profiles and `camoucat fetch pro`.
 pro = [
-    "camoucore[pro]==0.9.4",
+    "camoucore[pro]==0.10.0",
 ]
 
 [project.scripts]
