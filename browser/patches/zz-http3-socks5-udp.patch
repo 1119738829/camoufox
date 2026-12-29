@@ -93,7 +93,7 @@ index 72e952b033..0000000000
 -
 -#endif  // webrtc_udp_association_h_
 diff --git a/dom/media/webrtc/transport/WebrtcUdpRelay.cpp b/dom/media/webrtc/transport/WebrtcUdpRelay.cpp
-index 5c1e22347f..e65afad8b4 100644
+index 9d2ab38111..b83c020aca 100644
 --- a/dom/media/webrtc/transport/WebrtcUdpRelay.cpp
 +++ b/dom/media/webrtc/transport/WebrtcUdpRelay.cpp
 @@ -7,10 +7,14 @@
@@ -111,7 +111,7 @@ index 5c1e22347f..e65afad8b4 100644
  #include "nsNetCID.h"
  #include "nsServiceManagerUtils.h"
  #include "nsThreadUtils.h"
-@@ -58,7 +62,40 @@ void WebrtcUdpRelay::Start(const NetAddr& aHostAddr) {
+@@ -59,7 +63,40 @@ void WebrtcUdpRelay::Start(const NetAddr& aHostAddr) {
    MOZ_ASSERT(mThread->IsOnCurrentThread());
    MOZ_ASSERT(!mAssociation);
    mHostAddr = aHostAddr;

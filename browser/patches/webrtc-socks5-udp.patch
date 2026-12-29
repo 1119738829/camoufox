@@ -658,10 +658,10 @@ index 0000000000..72e952b033
 +#endif  // webrtc_udp_association_h_
 diff --git a/dom/media/webrtc/transport/WebrtcUdpRelay.cpp b/dom/media/webrtc/transport/WebrtcUdpRelay.cpp
 new file mode 100644
-index 0000000000..5c1e22347f
+index 0000000000..9d2ab38111
 --- /dev/null
 +++ b/dom/media/webrtc/transport/WebrtcUdpRelay.cpp
-@@ -0,0 +1,268 @@
+@@ -0,0 +1,269 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this file,
 + * You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -679,8 +679,9 @@ index 0000000000..5c1e22347f
 +#include "nsServiceManagerUtils.h"
 +#include "nsThreadUtils.h"
 +
-+// nICEr includes
-+#include "nr_api.h"
++// stun_hint.h needs only this type. nr_api.h, which defines it, clashes with
++// the Windows headers and ipc/chromium's.
++using UCHAR = unsigned char;
 +#include "stun_hint.h"
 +
 +namespace mozilla::net {

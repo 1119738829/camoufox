@@ -1,8 +1,8 @@
 diff --git a/dom/media/webrtc/transport/WebrtcUdpRelay.cpp b/dom/media/webrtc/transport/WebrtcUdpRelay.cpp
-index e65afad8b4..a36f0c3f79 100644
+index b83c020aca..30a71b5ffa 100644
 --- a/dom/media/webrtc/transport/WebrtcUdpRelay.cpp
 +++ b/dom/media/webrtc/transport/WebrtcUdpRelay.cpp
-@@ -47,6 +47,20 @@ static bool IsSameHost(const NetAddr& aA, const NetAddr& aB) {
+@@ -48,6 +48,20 @@ static bool IsSameHost(const NetAddr& aA, const NetAddr& aB) {
               : !memcmp(&aA.inet6.ip, &aB.inet6.ip, sizeof(aA.inet6.ip));
  }
  
@@ -23,7 +23,7 @@ index e65afad8b4..a36f0c3f79 100644
  NS_IMPL_ISUPPORTS(WebrtcUdpRelay, nsIUDPSocketListener)
  
  WebrtcUdpRelay::WebrtcUdpRelay(
-@@ -58,9 +72,11 @@ WebrtcUdpRelay::WebrtcUdpRelay(
+@@ -59,9 +73,11 @@ WebrtcUdpRelay::WebrtcUdpRelay(
  
  WebrtcUdpRelay::~WebrtcUdpRelay() = default;
  
@@ -36,7 +36,7 @@ index e65afad8b4..a36f0c3f79 100644
    mHostAddr = aHostAddr;
    mAssociation = new Socks5UdpAssociation(this);
    // The proxy is resolved with the tab's load info, as for the tab's own
-@@ -112,10 +128,11 @@ void WebrtcUdpRelay::Fail() {
+@@ -113,10 +129,11 @@ void WebrtcUdpRelay::Fail() {
    mState = State::Failed;
    mPending.Clear();
    mNamedRequests.Clear();
@@ -50,7 +50,7 @@ index e65afad8b4..a36f0c3f79 100644
    if (mAssociation) {
      // The association points back here until it is closed.
      nsCOMPtr<nsIEventTarget> sts =
-@@ -215,9 +232,15 @@ void WebrtcUdpRelay::SendToRelay(const nsTArray<uint8_t>& aDatagram) {
+@@ -216,9 +233,15 @@ void WebrtcUdpRelay::SendToRelay(const nsTArray<uint8_t>& aDatagram) {
  }
  
  void WebrtcUdpRelay::OnRelayReady(const NetAddr& aRelay) {
@@ -69,7 +69,7 @@ index e65afad8b4..a36f0c3f79 100644
  }
  
  void WebrtcUdpRelay::OnRelayFailed() {
-@@ -225,21 +248,48 @@ void WebrtcUdpRelay::OnRelayFailed() {
+@@ -226,21 +249,48 @@ void WebrtcUdpRelay::OnRelayFailed() {
        NewRunnableMethod("WebrtcUdpRelay::Fail", this, &WebrtcUdpRelay::Fail));
  }
  
@@ -127,7 +127,7 @@ index e65afad8b4..a36f0c3f79 100644
    mRelayAddr = aRelay;
    mState = State::Relaying;
    for (const nsTArray<uint8_t>& datagram : mPending) {
-@@ -248,23 +298,31 @@ void WebrtcUdpRelay::Ready(const NetAddr& aRelay) {
+@@ -249,23 +299,31 @@ void WebrtcUdpRelay::Ready(const NetAddr& aRelay) {
    mPending.Clear();
  }
  
