@@ -80,7 +80,7 @@ index af1245480a..c09d8f7646 100644
    }
 diff --git a/gfx/webrender_bindings/RenderCompositorHeadlessGL.cpp b/gfx/webrender_bindings/RenderCompositorHeadlessGL.cpp
 new file mode 100644
-index 0000000000..799b919648
+index 0000000000..0d3edc0896
 --- /dev/null
 +++ b/gfx/webrender_bindings/RenderCompositorHeadlessGL.cpp
 @@ -0,0 +1,223 @@
@@ -120,7 +120,7 @@ index 0000000000..799b919648
 +    return nullptr;
 +  }
 +  auto compositor =
-+      MakeUnique<RenderCompositorHeadlessGL>(aWidget, std::move(gl));
++      std::make_unique<RenderCompositorHeadlessGL>(aWidget, std::move(gl));
 +#ifdef XP_WIN
 +  if (!compositor->InitializeSyncObject(aError)) {
 +    return nullptr;
@@ -279,7 +279,7 @@ index 0000000000..799b919648
 +      gl::ReadPixelsIntoBuffer(mGL, map.GetData(), map.GetStride(), copySize,
 +                               gfx::SurfaceFormat::B8G8R8A8);
 +      const int32_t stride = map.GetStride();
-+      UniquePtr<uint8_t[]> row = MakeUnique<uint8_t[]>(stride);
++      UniquePtr<uint8_t[]> row = std::make_unique<uint8_t[]>(stride);
 +      for (int32_t y = 0; y < copySize.height / 2; y++) {
 +        uint8_t* top = map.GetData() + y * stride;
 +        uint8_t* bottom = map.GetData() + (copySize.height - 1 - y) * stride;

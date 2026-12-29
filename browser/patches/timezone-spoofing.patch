@@ -357,7 +357,7 @@ index bf4d41fa51..5b6a55c552 100644
  // finding on a page.
  partial interface Window {
 diff --git a/dom/workers/WorkerPrivate.cpp b/dom/workers/WorkerPrivate.cpp
-index cba6b81f17..08a15ce933 100644
+index b7ec1de7ff..cf7597d9c1 100644
 --- a/dom/workers/WorkerPrivate.cpp
 +++ b/dom/workers/WorkerPrivate.cpp
 @@ -21,6 +21,8 @@

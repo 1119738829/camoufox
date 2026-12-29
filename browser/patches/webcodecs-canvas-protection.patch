@@ -273,7 +273,7 @@ index 4246d59657..6c80ef685a 100644
  
  size_t BindingJSObjectMallocBytes(ImageBitmap* aBitmap);
 diff --git a/dom/media/webcodecs/VideoFrame.cpp b/dom/media/webcodecs/VideoFrame.cpp
-index 08c4aa099c..40f9c7bc8f 100644
+index 08c4aa099c..ae2ea7874b 100644
 --- a/dom/media/webcodecs/VideoFrame.cpp
 +++ b/dom/media/webcodecs/VideoFrame.cpp
 @@ -6,6 +6,7 @@
@@ -557,7 +557,7 @@ index 08c4aa099c..40f9c7bc8f 100644
    // TODO: Take care of data->mAlphaType
 -  auto r = InitializeFrameWithResourceAndSize(global, aInit, image.forget());
 +  auto r = InitializeFrameWithResourceAndSize(global, aInit, image.forget(),
-+                                              data->mExtraction);
++                                              aImageBitmap.GetImageExtraction());
    if (r.isErr()) {
      aRv.ThrowTypeError(r.unwrapErr());
      return nullptr;
