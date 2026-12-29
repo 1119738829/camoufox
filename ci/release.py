@@ -5,7 +5,8 @@ Releases ride a train, on the 1st and 15th of each month. The scheduled run
 promotes the newest prerelease to stable: the browser release it pairs with is
 marked stable and latest (no rebuild), and its library version without the bN
 suffix goes to PyPI and npm `latest`. A promotion is refused while an issue
-labelled `regression` is open. The run then dispatches a cut: main is tested
+labelled `regression` is open, or until our checks of the published prerelease
+have passed (commit status `release-check`). The run then dispatches a cut: main is tested
 (unless main's own run already passed on it), and a browser prerelease is built if the browser's sources changed (a GitHub
 prerelease with its own release number), then -- if the library changed -- the
 Python package on PyPI and the npm package under the `next` dist-tag. A cut is
@@ -566,6 +567,18 @@ def require_no_regressions() -> None:
             + ", ".join(f"#{i['number']}" for i in issues))
 
 
+RELEASE_CHECK = "release-check"
+
+
+def require_release_check(sha: str) -> None:
+    """Our release checks passed on the prerelease cut from exactly this commit.
+
+    They run on the published prerelease and report as a commit status. No status yet is not a pass."""
+    statuses = http_json(f"https://api.github.com/repos/{repo_name()}/commits/{sha}/status?per_page=100", headers=gh_headers())["statuses"]
+    if not any(s["context"] == RELEASE_CHECK and s["state"] == "success" for s in statuses):
+        die(f"'{RELEASE_CHECK}' has not passed on {sha[:10]}; only a prerelease that passed becomes stable")
+
+
 def cmd_target(_: argparse.Namespace) -> int:
     """The commit this run releases and, for a promotion, the stable tag it gets.
 
@@ -594,6 +607,7 @@ def cmd_target(_: argparse.Namespace) -> int:
     prerelease, tag = found
     require_no_regressions()
     sha = run(["git", "rev-list", "-n", "1", prerelease], cwd=REPO_ROOT, check=True).stdout.strip()
+    require_release_check(sha)
     log(f"handing {prerelease} ({sha[:10]}) to its own workflow to promote as {tag}")
     set_output("train_sha", sha)
     set_output("train_tag", tag)
@@ -766,13 +780,14 @@ def _head() -> str:
 
 
 def cmd_check_promotable(args: argparse.Namespace) -> int:
-    """A tag promotes only a main commit on which the test pipeline passed."""
+    """A tag promotes only a main commit on which the test pipeline and the release checks passed."""
     if not STABLE_TAG.match(args.tag):
         die(f"{args.tag!r} is not a release tag (vX.Y.Z); nothing to promote")
     sha = _head()
     if not run(["git", "merge-base", "--is-ancestor", sha, "origin/main"], cwd=REPO_ROOT).ok:
         die(f"{args.tag} points at {sha[:10]}, which is not on main")
     _require_tested(sha)
+    require_release_check(sha)
     return 0
 
 

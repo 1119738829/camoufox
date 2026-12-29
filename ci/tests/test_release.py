@@ -5,6 +5,7 @@ import json
 import re
 import shutil
 import zipfile
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -157,6 +158,7 @@ def test_the_train_hands_its_promotion_to_the_prereleases_commit(monkeypatch, tm
     prerelease's commit does not have (the train of 2026-12-01 failed on one), so
     it releases nothing itself: no `sha`, only what to hand off."""
     sha = "b" * 40
+    checked = []
 
     def fake_run(cmd, **_):
         out = "v0.5.9\nv0.5.10b3\nv159.0-beta.44" if cmd[:2] == ["git", "tag"] else sha
@@ -164,8 +166,32 @@ def test_the_train_hands_its_promotion_to_the_prereleases_commit(monkeypatch, tm
 
     monkeypatch.setattr(release, "run", fake_run)
     monkeypatch.setattr(release, "require_no_regressions", lambda: None)
+    monkeypatch.setattr(release, "require_release_check", lambda commit: checked.append(commit))
     assert _target(monkeypatch, tmp_path, "schedule", "refs/heads/main") == {
         "train_sha": sha, "train_tag": "v0.5.10"}
+    assert checked == [sha]
+
+
+@pytest.mark.parametrize("statuses, ok", [
+    ([], False),
+    ([{"context": "release-check", "state": "failure"}], False),
+    ([{"context": "another", "state": "success"}], False),
+    ([{"context": "release-check", "state": "success"}], True),
+])
+def test_only_a_prerelease_that_passed_becomes_stable(monkeypatch, statuses, ok):
+    """A stable tag pushed by hand passes the same check as the train's."""
+    asked = []
+    monkeypatch.setattr(release, "http_json", lambda url, **_: asked.append(url) or {"statuses": statuses})
+    monkeypatch.setattr(release, "_head", lambda: "c" * 40)
+    monkeypatch.setattr(release, "run", lambda *_, **__: SimpleNamespace(ok=True))
+    monkeypatch.setattr(release, "_require_tested", lambda sha: None)
+    promote = argparse.Namespace(tag="v0.5.13")
+    if ok:
+        assert release.cmd_check_promotable(promote) == 0
+    else:
+        with pytest.raises(SystemExit):
+            release.cmd_check_promotable(promote)
+    assert "/commits/" + "c" * 40 + "/status" in asked[0]
 
 
 def test_a_prerelease_is_cut_from_main_only(monkeypatch):
