@@ -120,15 +120,17 @@ set-target:
 mozbootstrap:
 	cd $(cf_source_dir) && MOZBUILD_STATE_PATH=$$HOME/.mozbuild ./mach --no-interactive bootstrap --application-choice=browser
 
+# Firefox 162 needs 27.2 or newer. Apple no longer serves the 27.2 package that
+# Mozilla builds with, so this is the next one.
 setup-macos-sdk:
-	@if [ "$$(uname -s)" != "Darwin" ] && [ ! -f "$$HOME/.mozbuild/MacOSX26.5.sdk/SDKSettings.plist" ]; then \
-		echo "Downloading macOS 26.5 SDK..."; \
+	@if [ "$$(uname -s)" != "Darwin" ] && [ ! -f "$$HOME/.mozbuild/MacOSX27.3.sdk/SDKSettings.plist" ]; then \
+		echo "Downloading macOS 27.3 SDK..."; \
 		cd $(cf_source_dir) && env -u MOZ_AUTOMATION ./mach --no-interactive python --virtualenv build \
 			taskcluster/scripts/misc/unpack-sdk.py \
-			https://swcdn.apple.com/content/downloads/09/08/047-91568-A_Y1CFZWQCD4/4xekpyz43i26dbp4enxfro8eb1q7wiujh5/CLTools_macOSNMOS_SDK.pkg \
-			5db8b5a06a489a7d3ec587ebb7e01be55163128029923fc24edcad47faecd67830193c0d91e2643ee0e92f2ccca37adf20e4c42cf8de5784666f8663638b5cc5 \
-			Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk \
-			"$$HOME/.mozbuild/MacOSX26.5.sdk"; \
+			https://swcdn.apple.com/content/downloads/08/36/142-28105-A_F0FG4R1Z8A/izhlhjech0hbdntjjczgxtbxekul3hbw4l/CLTools_macOSNMOS_SDK.pkg \
+			7f35eb3f73b74a8ec729568a4df39e68d7d917da2be21c96c518308c7da9cf3cc10dc20160b00558462423a5040fcac66988b0457c05aaa101df700d45390998 \
+			Library/Developer/CommandLineTools/SDKs/MacOSX27.3.sdk \
+			"$$HOME/.mozbuild/MacOSX27.3.sdk"; \
 	fi
 
 bootstrap: dir
