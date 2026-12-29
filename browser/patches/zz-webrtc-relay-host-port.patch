@@ -1,232 +1,255 @@
-diff --git a/dom/media/webrtc/transport/nr_socket_prsock.cpp b/dom/media/webrtc/transport/nr_socket_prsock.cpp
-index f9941c7e77..14848f2180 100644
---- a/dom/media/webrtc/transport/nr_socket_prsock.cpp
-+++ b/dom/media/webrtc/transport/nr_socket_prsock.cpp
-@@ -1127,8 +1127,59 @@ int NrUdpRelaySocket::sendto(const void* msg, size_t len, int flags,
-     }
-     return 0;
-   }
--  return relay_->sendto(datagram.Elements(), datagram.Length(), flags,
--                        &relay_addr_);
-+  return SendToRelay(datagram, flags);
+diff --git a/dom/media/webrtc/transport/WebrtcUdpRelay.cpp b/dom/media/webrtc/transport/WebrtcUdpRelay.cpp
+index e65afad8b4..a36f0c3f79 100644
+--- a/dom/media/webrtc/transport/WebrtcUdpRelay.cpp
++++ b/dom/media/webrtc/transport/WebrtcUdpRelay.cpp
+@@ -47,6 +47,20 @@ static bool IsSameHost(const NetAddr& aA, const NetAddr& aB) {
+              : !memcmp(&aA.inet6.ip, &aB.inet6.ip, sizeof(aA.inet6.ip));
+ }
+ 
++static uint16_t PortOf(const NetAddr& aAddr) {
++  uint16_t port = 0;
++  (void)aAddr.GetPort(&port);
++  return port;
 +}
 +
-+int NrUdpRelaySocket::SendToRelay(const nsTArray<uint8_t>& aDatagram,
-+                                  int aFlags) {
-+  if (relay_) {
-+    return relay_->sendto(aDatagram.Elements(), aDatagram.Length(), aFlags,
-+                          &relay_addr_);
-+  }
-+  // NrSocket::sendto would refuse the relay: it is off this host.
-+  PRNetAddr naddr;
-+  if (nr_transport_addr_to_praddr(&relay_addr_, &naddr)) {
-+    return R_BAD_ARGS;
-+  }
-+  const int32_t sent = PR_SendTo(fd_, aDatagram.Elements(), aDatagram.Length(),
-+                                 aFlags, &naddr, PR_INTERVAL_NO_WAIT);
-+  if (sent < 0 || static_cast<size_t>(sent) != aDatagram.Length()) {
-+    return PR_GetError() == PR_WOULD_BLOCK_ERROR ? R_WOULDBLOCK : R_IO_ERROR;
-+  }
-+  return 0;
-+}
-+
-+bool NrUdpRelaySocket::Unframe(size_t aGot, void* buf, size_t maxlen,
-+                               size_t* len, nr_transport_addr* from) {
-+  const uint8_t* p = recv_buf_.Elements();
-+  // Only unfragmented.
-+  if (aGot < 4 || p[0] || p[1] || p[2]) {
-+    return false;
-+  }
-+  size_t header;
-+  uint16_t nport;
-+  if (p[3] == 1 && aGot >= 10) {
-+    uint32_t ip;
-+    memcpy(&ip, p + 4, 4);
-+    memcpy(&nport, p + 8, 2);
-+    nr_ip4_port_to_transport_addr(ntohl(ip), ntohs(nport), IPPROTO_UDP, from);
-+    header = 10;
-+  } else if (p[3] == 4 && aGot >= 22) {
-+    in6_addr ip;
-+    memcpy(&ip, p + 4, 16);
-+    memcpy(&nport, p + 20, 2);
-+    nr_ip6_port_to_transport_addr(&ip, ntohs(nport), IPPROTO_UDP, from);
-+    header = 22;
++static void SetPort(NetAddr& aAddr, uint16_t aPort) {
++  if (aAddr.raw.family == AF_INET) {
++    aAddr.inet.port = htons(aPort);
 +  } else {
-+    return false;
++    aAddr.inet6.port = htons(aPort);
 +  }
-+  // A relay read is larger than the caller's buffer, by the header's maximum.
-+  if (aGot - header > maxlen) {
-+    return false;
-+  }
-+  *len = aGot - header;
-+  memcpy(buf, p + header, *len);
-+  return true;
++}
++
+ NS_IMPL_ISUPPORTS(WebrtcUdpRelay, nsIUDPSocketListener)
+ 
+ WebrtcUdpRelay::WebrtcUdpRelay(
+@@ -58,9 +72,11 @@ WebrtcUdpRelay::WebrtcUdpRelay(
+ 
+ WebrtcUdpRelay::~WebrtcUdpRelay() = default;
+ 
+-void WebrtcUdpRelay::Start(const NetAddr& aHostAddr) {
++void WebrtcUdpRelay::Start(nsIUDPSocket* aHostSocket,
++                           const NetAddr& aHostAddr) {
+   MOZ_ASSERT(mThread->IsOnCurrentThread());
+   MOZ_ASSERT(!mAssociation);
++  mHostSocket = aHostSocket;
+   mHostAddr = aHostAddr;
+   mAssociation = new Socks5UdpAssociation(this);
+   // The proxy is resolved with the tab's load info, as for the tab's own
+@@ -112,10 +128,11 @@ void WebrtcUdpRelay::Fail() {
+   mState = State::Failed;
+   mPending.Clear();
+   mNamedRequests.Clear();
+-  if (mRelaySocket) {
++  if (mRelaySocket && mRelaySocket != mHostSocket) {
+     mRelaySocket->Close();
+-    mRelaySocket = nullptr;
+   }
++  mRelaySocket = nullptr;
++  mHostSocket = nullptr;
+   if (mAssociation) {
+     // The association points back here until it is closed.
+     nsCOMPtr<nsIEventTarget> sts =
+@@ -215,9 +232,15 @@ void WebrtcUdpRelay::SendToRelay(const nsTArray<uint8_t>& aDatagram) {
  }
  
- int NrUdpRelaySocket::recvfrom(void* buf, size_t maxlen, size_t* len,
-@@ -1142,40 +1193,36 @@ int NrUdpRelaySocket::recvfrom(void* buf, size_t maxlen, size_t* len,
-                          &source)) {
-       break;
-     }
--    const uint8_t* p = recv_buf_.Elements();
--    // Only the relay speaks for the internet, and only unfragmented.
--    if (nr_transport_addr_cmp(&source, &relay_addr_,
--                              NR_TRANSPORT_ADDR_CMP_MODE_ALL) ||
--        got < 4 || p[0] || p[1] || p[2]) {
--      continue;
-+    // Only the relay speaks for the internet.
-+    if (!nr_transport_addr_cmp(&source, &relay_addr_,
-+                               NR_TRANSPORT_ADDR_CMP_MODE_ALL) &&
-+        Unframe(got, buf, maxlen, len, from)) {
-+      return 0;
-     }
--    size_t header;
--    uint16_t nport;
--    if (p[3] == 1 && got >= 10) {
--      uint32_t ip;
--      memcpy(&ip, p + 4, 4);
--      memcpy(&nport, p + 8, 2);
--      nr_ip4_port_to_transport_addr(ntohl(ip), ntohs(nport), IPPROTO_UDP,
--                                    from);
--      header = 10;
--    } else if (p[3] == 4 && got >= 22) {
--      in6_addr ip;
--      memcpy(&ip, p + 4, 16);
--      memcpy(&nport, p + 20, 2);
--      nr_ip6_port_to_transport_addr(&ip, ntohs(nport), IPPROTO_UDP, from);
--      header = 22;
--    } else {
--      continue;
+ void WebrtcUdpRelay::OnRelayReady(const NetAddr& aRelay) {
+-  mThread->Dispatch(NS_NewRunnableFunction(
+-      "WebrtcUdpRelay::Ready",
+-      [self = RefPtr{this}, relay = aRelay]() { self->Ready(relay); }));
++  NetAddr local;
++  if (NS_FAILED(mAssociation->GetSelfAddr(&local))) {
++    return OnRelayFailed();
 +  }
-+  if (state_ != State::Relaying || relay_) {
-+    return NrSocket::recvfrom(buf, maxlen, len, flags, from);
-+  }
-+  // This socket talks to the relay itself: what the relay sends is framed.
-+  while (true) {
-+    recv_buf_.SetLength(kRelayHeaderMax + maxlen);
-+    size_t got = 0;
-+    if (int r = NrSocket::recvfrom(recv_buf_.Elements(), recv_buf_.Length(),
-+                                   &got, flags, from)) {
-+      return r;
-     }
--    // A relay read is larger than the caller's buffer, by the header's maximum.
--    if (got - header > maxlen) {
-+    if (!nr_transport_addr_cmp(from, &relay_addr_,
-+                               NR_TRANSPORT_ADDR_CMP_MODE_ALL)) {
-+      if (Unframe(got, buf, maxlen, len, from)) {
-+        return 0;
-+      }
-       continue;
-     }
--    *len = got - header;
--    memcpy(buf, p + header, *len);
-+    // A datagram that stays on this host, read as NrSocket would read it.
-+    *len = std::min(got, maxlen);
-+    memcpy(buf, recv_buf_.Elements(), *len);
-     return 0;
-   }
--  return NrSocket::recvfrom(buf, maxlen, len, flags, from);
++  mThread->Dispatch(
++      NS_NewRunnableFunction("WebrtcUdpRelay::Ready",
++                             [self = RefPtr{this}, relay = aRelay, local]() {
++                               self->Ready(relay, local);
++                             }));
  }
  
- int NrUdpRelaySocket::async_wait(int how, NR_async_cb cb, void* cb_arg,
-@@ -1212,29 +1259,52 @@ void NrUdpRelaySocket::close() {
- void NrUdpRelaySocket::OnRelayReady(const net::NetAddr& aRelay) {
-   ASSERT_ON_THREAD(ststhread_);
-   nr_transport_addr relay, local;
--  if (nr_netaddr_to_transport_addr(&aRelay, &relay, IPPROTO_UDP)) {
-+  net::NetAddr self;
-+  uint16_t port;
-+  if (nr_netaddr_to_transport_addr(&aRelay, &relay, IPPROTO_UDP) ||
-+      NS_FAILED(association_->GetSelfAddr(&self)) ||
-+      nr_netaddr_to_transport_addr(&self, &local, IPPROTO_UDP) ||
-+      nr_transport_addr_get_port(&my_addr_, &port)) {
-     return OnRelayFailed();
-   }
--  if (relay.ip_version == NR_IPV4) {
--    nr_ip4_port_to_transport_addr(INADDR_ANY, 0, IPPROTO_UDP, &local);
--  } else {
--    in6_addr any = in6addr_any;
--    nr_ip6_port_to_transport_addr(&any, 0, IPPROTO_UDP, &local);
+ void WebrtcUdpRelay::OnRelayFailed() {
+@@ -225,21 +248,48 @@ void WebrtcUdpRelay::OnRelayFailed() {
+       NewRunnableMethod("WebrtcUdpRelay::Fail", this, &WebrtcUdpRelay::Fail));
+ }
+ 
+-void WebrtcUdpRelay::Ready(const NetAddr& aRelay) {
+-  MOZ_ASSERT(mThread->IsOnCurrentThread());
+-  if (mState != State::Associating) {
+-    return;
+-  }
+-  NetAddr local;
+-  local.raw.family = aRelay.raw.family;
++nsCOMPtr<nsIUDPSocket> WebrtcUdpRelay::Listen(const NetAddr& aLocal) {
+   nsCOMPtr<nsIUDPSocket> socket =
+       do_CreateInstance("@mozilla.org/network/udp-socket;1");
+   if (!socket ||
+-      NS_FAILED(socket->InitWithAddress(&local, nullptr, false, 1)) ||
++      NS_FAILED(socket->InitWithAddress(&aLocal, nullptr, false, 1)) ||
+       NS_FAILED(socket->AsyncListen(this))) {
++    return nullptr;
++  }
++  return socket;
++}
++
++void WebrtcUdpRelay::Ready(const NetAddr& aRelay, const NetAddr& aSelf) {
++  MOZ_ASSERT(mThread->IsOnCurrentThread());
++  if (mState != State::Associating) {
++    return;
++  }
++  NetAddr local = aSelf;
 +  // A relay given by IPv6 address is reached over IPv6 whatever the control
 +  // connection used, from wherever the route leaves.
-+  if (local.ip_version != relay.ip_version) {
-+    if (relay.ip_version == NR_IPV4) {
-+      nr_ip4_port_to_transport_addr(INADDR_ANY, 0, IPPROTO_UDP, &local);
-+    } else {
-+      in6_addr any = in6addr_any;
-+      nr_ip6_port_to_transport_addr(&any, 0, IPPROTO_UDP, &local);
-+    }
-   }
--  RefPtr<NrSocket> socket = new NrSocket();
--  if (socket->create(&local)) {
--    return OnRelayFailed();
++  if (local.raw.family != aRelay.raw.family) {
++    local = NetAddr();
++    local.raw.family = aRelay.raw.family;
++  }
 +  // The relay hears from the host candidate's port, as a router hears from a
 +  // machine's own socket: an exit that keeps ports, as most home routers do,
 +  // then reports the same port to a STUN server. When the control connection
-+  // leaves from this socket's address, that is this socket itself.
-+  nr_transport_addr_set_port(&local, port);
-+  if (nr_transport_addr_cmp(&local, &my_addr_,
-+                            NR_TRANSPORT_ADDR_CMP_MODE_ALL)) {
-+    RefPtr<NrSocket> socket = new NrSocket();
-+    if (socket->create(&local)) {
-+      // The port is taken on that address: the relay hears from another, as
-+      // a router that cannot keep a port maps it to another.
-+      nr_transport_addr_set_port(&local, 0);
-+      socket = new NrSocket();
-+      if (socket->create(&local)) {
-+        return OnRelayFailed();
-+      }
++  // leaves from the host socket's address, that is the host socket itself.
++  SetPort(local, PortOf(mHostAddr));
++  if (IsSameHost(local, mHostAddr)) {
++    mRelaySocket = mHostSocket;
++  } else {
++    mRelaySocket = Listen(local);
++    if (!mRelaySocket) {
++      // The port is taken on that address: the relay hears from another, as a
++      // router that cannot keep a port maps it to another.
++      SetPort(local, 0);
++      mRelaySocket = Listen(local);
 +    }
-+    relay_ = socket;
++  }
++  if (!mRelaySocket) {
+     return Fail();
    }
--  relay_ = socket;
-   relay_addr_ = relay;
-   state_ = State::Relaying;
-   r_log(LOG_GENERIC, LOG_INFO, "UDP of %s goes through the relay at %s",
-         my_addr_.as_string, relay_addr_.as_string);
-   for (const nsTArray<uint8_t>& datagram : pending_) {
--    relay_->sendto(datagram.Elements(), datagram.Length(), 0, &relay_addr_);
-+    SendToRelay(datagram, 0);
-   }
-   pending_.clear();
--  if (poll_flags() & PR_POLL_READ) {
-+  if (relay_ && (poll_flags() & PR_POLL_READ)) {
-     relay_->async_wait(NR_ASYNC_WAIT_READ, RelayReadable, this,
-                        (char*)__FUNCTION__, __LINE__);
-   }
-diff --git a/dom/media/webrtc/transport/nr_socket_prsock.h b/dom/media/webrtc/transport/nr_socket_prsock.h
-index 8ca1108f5d..19a530f91e 100644
---- a/dom/media/webrtc/transport/nr_socket_prsock.h
-+++ b/dom/media/webrtc/transport/nr_socket_prsock.h
-@@ -239,14 +239,20 @@ class NrUdpRelaySocket final : public NrSocket,
-   ~NrUdpRelaySocket() override;
-   static void RelayReadable(NR_SOCKET s, int how, void* arg);
-   void EndRelay();
-+  int SendToRelay(const nsTArray<uint8_t>& aDatagram, int aFlags);
-+  // The datagram in recv_buf_ (aGot bytes, from the relay) without its RFC 1928
-+  // header, into buf; false when it is malformed or larger than maxlen.
-+  bool Unframe(size_t aGot, void* buf, size_t maxlen, size_t* len,
-+               nr_transport_addr* from);
+-  mRelaySocket = std::move(socket);
+   mRelayAddr = aRelay;
+   mState = State::Relaying;
+   for (const nsTArray<uint8_t>& datagram : mPending) {
+@@ -248,23 +298,31 @@ void WebrtcUdpRelay::Ready(const NetAddr& aRelay) {
+   mPending.Clear();
+ }
  
-   enum class State { Associating, Relaying, Failed };
-   State state_ = State::Associating;
-   std::shared_ptr<NrSocketProxyConfig> config_;
-   RefPtr<net::Socks5UdpAssociation> association_;
++bool WebrtcUdpRelay::TakeFromHostSocket(nsIUDPMessage* aMessage) {
++  return mRelaySocket && mRelaySocket == mHostSocket && TakeFromRelay(aMessage);
++}
++
+ NS_IMETHODIMP
+ WebrtcUdpRelay::OnPacketReceived(nsIUDPSocket* aSocket,
+                                  nsIUDPMessage* aMessage) {
++  TakeFromRelay(aMessage);
++  return NS_OK;
++}
++
++bool WebrtcUdpRelay::TakeFromRelay(nsIUDPMessage* aMessage) {
+   nsCOMPtr<nsINetAddr> source;
+   aMessage->GetFromAddr(getter_AddRefs(source));
+   NetAddr from;
+   source->GetNetAddr(&from);
+-  uint16_t port, relayPort;
+   // Only the relay speaks for the internet.
+-  if (mState == State::Relaying && IsSameHost(from, mRelayAddr) &&
+-      NS_SUCCEEDED(from.GetPort(&port)) &&
+-      NS_SUCCEEDED(mRelayAddr.GetPort(&relayPort)) && port == relayPort) {
+-    nsCString datagram;
+-    aMessage->GetData(datagram);
+-    Unframe(datagram);
++  if (mState != State::Relaying || !IsSameHost(from, mRelayAddr) ||
++      PortOf(from) != PortOf(mRelayAddr)) {
++    return false;
+   }
+-  return NS_OK;
++  nsCString datagram;
++  aMessage->GetData(datagram);
++  Unframe(datagram);
++  return true;
+ }
+ 
+ NS_IMETHODIMP
+diff --git a/dom/media/webrtc/transport/WebrtcUdpRelay.h b/dom/media/webrtc/transport/WebrtcUdpRelay.h
+index f1926e94f8..437b1346ee 100644
+--- a/dom/media/webrtc/transport/WebrtcUdpRelay.h
++++ b/dom/media/webrtc/transport/WebrtcUdpRelay.h
+@@ -54,8 +54,8 @@ class WebrtcUdpRelay final : public Socks5UdpAssociationOwner,
+   WebrtcUdpRelay(WebrtcUdpRelayOwner* aOwner,
+                  const std::shared_ptr<NrSocketProxyConfig>& aConfig);
+ 
+-  // Asks the proxy for a relay, for a host socket bound to aHostAddr.
+-  void Start(const NetAddr& aHostAddr);
++  // Asks the proxy for a relay, for aHostSocket, bound to aHostAddr.
++  void Start(nsIUDPSocket* aHostSocket, const NetAddr& aHostAddr);
+   void Close();
+ 
+   // Whether a datagram to aTo has to go through the relay. One to loopback, or
+@@ -74,6 +74,10 @@ class WebrtcUdpRelay final : public Socks5UdpAssociationOwner,
+   void NoteAnswer(const NetAddr& aFrom, const nsTArray<uint8_t>& aData,
+                   nsISocketFilter* aFilter);
+ 
++  // Whether aMessage, which the host socket received, came from the relay. It
++  // is then handled here, framed as it is.
++  bool TakeFromHostSocket(nsIUDPMessage* aMessage);
++
+   // Socks5UdpAssociationOwner
+   void OnRelayReady(const NetAddr& aRelay) override;
+   void OnRelayFailed() override;
+@@ -81,7 +85,10 @@ class WebrtcUdpRelay final : public Socks5UdpAssociationOwner,
+  private:
+   ~WebrtcUdpRelay();
+ 
+-  void Ready(const NetAddr& aRelay);
++  // aSelf is the address the control connection leaves from.
++  void Ready(const NetAddr& aRelay, const NetAddr& aSelf);
++  nsCOMPtr<nsIUDPSocket> Listen(const NetAddr& aLocal);
++  bool TakeFromRelay(nsIUDPMessage* aMessage);
+   void Fail();
+   void SendFramed(nsTArray<uint8_t>&& aHeader, uint16_t aPort,
+                   const nsTArray<uint8_t>& aData);
+@@ -95,11 +102,12 @@ class WebrtcUdpRelay final : public Socks5UdpAssociationOwner,
+   const nsCOMPtr<nsISerialEventTarget> mThread;
+   // Set by Start(), read on the socket thread after that.
+   RefPtr<Socks5UdpAssociation> mAssociation;
++  nsCOMPtr<nsIUDPSocket> mHostSocket;
+   NetAddr mHostAddr;
+   NetAddr mRelayAddr;
 -  // The socket that talks to the relay. It is not bound to the host address,
 -  // so it leaves from the address the control connection does, which is the
 -  // only one the relay accepts.
-+  // The socket that talks to the relay when it is not this one: the relay
-+  // accepts datagrams only from the address the control connection leaves
-+  // from, and this socket is bound to the host candidate's. Null while relaying
-+  // means this socket talks to the relay itself (OnRelayReady).
-   RefPtr<NrSocket> relay_;
-   nr_transport_addr relay_addr_;
++  // The socket that talks to the relay, which accepts datagrams only from the
++  // address the control connection leaves from: the host socket when it is
++  // bound to that address, otherwise one of this relay's own (Ready).
+   nsCOMPtr<nsIUDPSocket> mRelaySocket;
    // Datagrams, already framed, sent before the relay was ready.
+   nsTArray<nsTArray<uint8_t>> mPending;
+diff --git a/dom/network/UDPSocketParent.cpp b/dom/network/UDPSocketParent.cpp
+index 987dfbac02..1b56d2cdd9 100644
+--- a/dom/network/UDPSocketParent.cpp
++++ b/dom/network/UDPSocketParent.cpp
+@@ -120,7 +120,7 @@ mozilla::ipc::IPCResult UDPSocketParent::RecvBind(
+   if (mRelay) {
+     NetAddr hostAddr;
+     localAddr->GetNetAddr(&hostAddr);
+-    mRelay->Start(hostAddr);
++    mRelay->Start(mSocket, hostAddr);
+   }
+   (void)SendCallbackOpened(UDPAddressInfo(addr, port));
+ 
+@@ -546,6 +546,10 @@ UDPSocketParent::OnPacketReceived(nsIUDPSocket* aSocket,
+     return NS_OK;
+   }
+ 
++  if (mRelay && mRelay->TakeFromHostSocket(aMessage)) {
++    return NS_OK;
++  }
++
+   uint16_t port;
+   nsCString ip;
+   nsCOMPtr<nsINetAddr> fromAddr;
 diff --git a/netwerk/base/Socks5UdpAssociation.cpp b/netwerk/base/Socks5UdpAssociation.cpp
-index 9803c67c94..956a48b427 100644
+index a4ec1ca05a..0481c8878e 100644
 --- a/netwerk/base/Socks5UdpAssociation.cpp
 +++ b/netwerk/base/Socks5UdpAssociation.cpp
-@@ -262,6 +262,10 @@ void Socks5UdpAssociation::Fail(const char* aWhy) {
+@@ -273,6 +273,10 @@ void Socks5UdpAssociation::Fail(const char* aWhy) {
    }
  }
  
@@ -238,10 +261,10 @@ index 9803c67c94..956a48b427 100644
    MOZ_ASSERT(mSocketThread->IsOnCurrentThread());
    mOwner = nullptr;
 diff --git a/netwerk/base/Socks5UdpAssociation.h b/netwerk/base/Socks5UdpAssociation.h
-index de6fda9c50..3f7dc5564a 100644
+index b57ee15c08..1bd0befa66 100644
 --- a/netwerk/base/Socks5UdpAssociation.h
 +++ b/netwerk/base/Socks5UdpAssociation.h
-@@ -51,6 +51,8 @@ class Socks5UdpAssociation final : public nsIInputStreamCallback,
+@@ -54,6 +54,8 @@ class Socks5UdpAssociation final : public nsIInputStreamCallback,
    void Connect(const nsACString& aType, const nsACString& aHost, int32_t aPort,
                 const nsACString& aUsername, const nsACString& aPassword);
    void Close();

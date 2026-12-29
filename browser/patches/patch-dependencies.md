@@ -127,9 +127,9 @@ context:
 
 - `webrtc-proxy-local-network.patch` keeps UDP host sockets behind a proxy and
   limits them to the local network (`NrSocketBase::RefusesDestination`). The
-  new patch adds `NrUdpRelaySocket`, which sends the rest through a SOCKS5 UDP
-  ASSOCIATE relay on the tab's proxy, and makes a refused destination fail at
-  once instead of being dropped silently.
+  new patch sends the rest through a SOCKS5 UDP ASSOCIATE relay on the tab's
+  proxy (`mozilla::net::WebrtcUdpRelay`), and makes a refused destination fail
+  at once instead of being dropped silently.
 - `webrtc-ip-spoofing.patch` rewrites candidate, SDP and `getStats()` addresses
   to `webrtc:ipv4`/`ipv6`; it makes up host candidates when none reached the
   page, never a srflx. It also decides whether a page is behind a proxy
@@ -143,13 +143,13 @@ context:
   refuses UDP, no srflx surfaces: the page reads a machine whose UDP is
   blocked, not one that made a STUN answer up.
 
-ICE sockets live in the socket process, and proxies are resolved in the
-parent. The patch adds an optional `LoadInfoArgs` to the existing
-`PProxyConfigLookup` constructor (`netwerk/ipc`), so the parent resolves the
-proxy with the tab's load info, as it does for the tab's own loads. Juggler's
-per-context proxy filter then picks that context's proxy. The SOCKS5 control
-connection (`WebrtcUdpAssociation`) runs in the socket process, so the relay
-sees the control connection and the datagrams come from the same address.
+ICE runs in the content process, and its UDP sockets are opened by the parent
+over `PUDPSocket`. The relay is the parent's: ICE names the tab's load info
+once (`PUDPSocket::RelayThrough`), and `UDPSocketParent` holds a
+`WebrtcUdpRelay` that resolves the proxy with it, as the parent does for the
+tab's own loads. Juggler's per-context proxy filter then picks that context's
+proxy. The SOCKS5 control connection (`WebrtcUdpAssociation`) and the datagrams
+both leave from the parent, so the relay sees them come from the same address.
 
 `zz-http3-socks5-udp.patch` applies after all three. It moves the association
 `webrtc-socks5-udp.patch` adds (`WebrtcUdpAssociation`) to
@@ -179,22 +179,16 @@ proxy of an http:// page before HTTPS-First looks its HTTPS record up.
 ## Backports
 
 These patches carry upstream Firefox changes that `browser/upstream.sh`'s
-version does not have yet. Drop each one when the Firefox it moves to ships
+version may not have yet. Drop each one when the Firefox it moves to ships
 the change.
 
 - `windows-import-lib-dist-subdir.patch`: [Bug 2062341](https://bugzilla.mozilla.org/show_bug.cgi?id=2062341),
-  in Firefox 160. `browser/app/installation_dir_layout/` builds two DLLs
-  named InstallationDirLayout, `single/` and `versioned/` (the latter under
-  `DIST_SUBDIR`), and 159 installs both import libraries to
-  `dist/lib/InstallationDirLayout.lib`. A Windows build cross-compiled from
-  Linux installs with `nsinstall -R`, which unlinks and symlinks; when the two
-  directories build in parallel one of them finds the other's link and fails
-  with "cannot make symbolic link ...: File exists" (the v159.0-beta.44
-  Windows x86_64 build, release run 46591040940). The fix puts each import
-  library under `dist/lib/` plus its `DIST_SUBDIR`, as the DLL already is.
-  Nothing links against InstallationDirLayout.lib (the DLL is loaded with
-  `LoadLibraryExW`). The patch touches only the build backend, so it changes
-  nothing in the browser that ships.
+  in Firefox 160, so in this version. `browser/app/installation_dir_layout/`
+  builds two DLLs named InstallationDirLayout, and a Windows cross-build raced
+  to install both import libraries at one path. Upstream's fix puts each under
+  `dist/lib/` plus its `DIST_SUBDIR`, as this patch did. What is left is a
+  comment written against the fixed line, so the patch fails to apply if the
+  line changes.
 
 Firefox 159 ships the startup import of the bundled OneCRL list
 ([Bug 2084311](https://bugzilla.mozilla.org/show_bug.cgi?id=2084311)), which

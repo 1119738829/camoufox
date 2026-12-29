@@ -92,8 +92,122 @@ index 72e952b033..0000000000
 -}  // namespace mozilla
 -
 -#endif  // webrtc_udp_association_h_
+diff --git a/dom/media/webrtc/transport/WebrtcUdpRelay.cpp b/dom/media/webrtc/transport/WebrtcUdpRelay.cpp
+index 5c1e22347f..e65afad8b4 100644
+--- a/dom/media/webrtc/transport/WebrtcUdpRelay.cpp
++++ b/dom/media/webrtc/transport/WebrtcUdpRelay.cpp
+@@ -7,10 +7,14 @@
+ #include <cstring>
+ 
+ #include "mozilla/IceServerParser.h"
++#include "mozilla/net/ProxyConfigLookup.h"
++#include "mozilla/net/WebrtcProxyConfig.h"
+ #include "nr_socket_proxy_config.h"
+ #include "nsComponentManagerUtils.h"
+ #include "nsIEventTarget.h"
+ #include "nsINetAddr.h"
++#include "nsIProtocolProxyService.h"
++#include "nsIProxyInfo.h"
+ #include "nsNetCID.h"
+ #include "nsServiceManagerUtils.h"
+ #include "nsThreadUtils.h"
+@@ -58,7 +62,40 @@ void WebrtcUdpRelay::Start(const NetAddr& aHostAddr) {
+   MOZ_ASSERT(mThread->IsOnCurrentThread());
+   MOZ_ASSERT(!mAssociation);
+   mHostAddr = aHostAddr;
+-  mAssociation = WebrtcUdpAssociation::Start(this, mConfig);
++  mAssociation = new Socks5UdpAssociation(this);
++  // The proxy is resolved with the tab's load info, as for the tab's own
++  // loads, so a context's proxy filter and its credentials apply.
++  NS_DispatchToMainThread(NS_NewRunnableFunction(
++      "WebrtcUdpRelay::LookupProxy",
++      [association = mAssociation, config = mConfig]() {
++        auto onProxy = [association](nsIProxyInfo* aInfo, nsresult aStatus) {
++          nsCString type, host, username, password;
++          int32_t port = 0;
++          if (NS_SUCCEEDED(aStatus) && aInfo) {
++            aInfo->GetType(type);
++            aInfo->GetHost(host);
++            aInfo->GetPort(&port);
++            aInfo->GetUsername(username);
++            aInfo->GetPassword(password);
++          }
++          nsCOMPtr<nsIEventTarget> sts =
++              do_GetService(NS_SOCKETTRANSPORTSERVICE_CONTRACTID);
++          sts->Dispatch(NS_NewRunnableFunction(
++              "WebrtcUdpRelay::OnProxy",
++              [association, type, host, port, username, password]() {
++                association->Connect(type, host, port, username, password);
++              }));
++        };
++        // The same resolution as WebrtcTCPSocket's, for the page's own URI.
++        nsresult rv = ProxyConfigLookup::Create(
++            std::function<void(nsIProxyInfo*, nsresult)>(onProxy), nullptr,
++            nsIProtocolProxyService::RESOLVE_PREFER_HTTPS_PROXY |
++                nsIProtocolProxyService::RESOLVE_ALWAYS_TUNNEL,
++            false, nullptr, Some(config->GetConfig().loadInfoArgs()));
++        if (NS_FAILED(rv)) {
++          onProxy(nullptr, rv);
++        }
++      }));
+ }
+ 
+ void WebrtcUdpRelay::Close() {
+diff --git a/dom/media/webrtc/transport/WebrtcUdpRelay.h b/dom/media/webrtc/transport/WebrtcUdpRelay.h
+index c9c2d14fa6..f1926e94f8 100644
+--- a/dom/media/webrtc/transport/WebrtcUdpRelay.h
++++ b/dom/media/webrtc/transport/WebrtcUdpRelay.h
+@@ -7,8 +7,8 @@
+ 
+ #include <memory>
+ 
+-#include "WebrtcUdpAssociation.h"
+ #include "mozilla/net/DNS.h"
++#include "mozilla/net/Socks5UdpAssociation.h"
+ #include "nsCOMPtr.h"
+ #include "nsISocketFilter.h"
+ #include "nsIUDPSocket.h"
+@@ -44,7 +44,7 @@ class WebrtcUdpRelayOwner {
+ //
+ // Used on the thread that made it; only the association's callbacks come on
+ // the socket thread.
+-class WebrtcUdpRelay final : public WebrtcUdpAssociationOwner,
++class WebrtcUdpRelay final : public Socks5UdpAssociationOwner,
+                              public nsIUDPSocketListener {
+  public:
+   NS_DECL_THREADSAFE_ISUPPORTS
+@@ -74,7 +74,7 @@ class WebrtcUdpRelay final : public WebrtcUdpAssociationOwner,
+   void NoteAnswer(const NetAddr& aFrom, const nsTArray<uint8_t>& aData,
+                   nsISocketFilter* aFilter);
+ 
+-  // WebrtcUdpAssociationOwner
++  // Socks5UdpAssociationOwner
+   void OnRelayReady(const NetAddr& aRelay) override;
+   void OnRelayFailed() override;
+ 
+@@ -94,7 +94,7 @@ class WebrtcUdpRelay final : public WebrtcUdpAssociationOwner,
+   const std::shared_ptr<NrSocketProxyConfig> mConfig;
+   const nsCOMPtr<nsISerialEventTarget> mThread;
+   // Set by Start(), read on the socket thread after that.
+-  RefPtr<WebrtcUdpAssociation> mAssociation;
++  RefPtr<Socks5UdpAssociation> mAssociation;
+   NetAddr mHostAddr;
+   NetAddr mRelayAddr;
+   // The socket that talks to the relay. It is not bound to the host address,
+diff --git a/dom/media/webrtc/transport/build/moz.build b/dom/media/webrtc/transport/build/moz.build
+index d6a4db37b7..0b0879c50d 100644
+--- a/dom/media/webrtc/transport/build/moz.build
++++ b/dom/media/webrtc/transport/build/moz.build
+@@ -27,7 +27,6 @@ EXPORTS.transport += [
+     "../transportlayerlog.h",
+     "../transportlayerloopback.h",
+     "../transportlayersrtp.h",
+-    "../WebrtcUdpAssociation.h",
+     "../WebrtcUdpRelay.h",
+ ]
+ 
 diff --git a/dom/media/webrtc/transport/common.build b/dom/media/webrtc/transport/common.build
-index 6e7a349494..b7d83085ea 100644
+index 7923843c55..ad9c295538 100644
 --- a/dom/media/webrtc/transport/common.build
 +++ b/dom/media/webrtc/transport/common.build
 @@ -29,7 +29,6 @@ transport_lcppsrcs = [
@@ -101,113 +215,20 @@ index 6e7a349494..b7d83085ea 100644
      "transportlayersrtp.cpp",
      "WebrtcTCPSocketWrapper.cpp",
 -    "WebrtcUdpAssociation.cpp",
+     "WebrtcUdpRelay.cpp",
  ]
  
- transport_cppsrcs = [
-diff --git a/dom/media/webrtc/transport/nr_socket_prsock.cpp b/dom/media/webrtc/transport/nr_socket_prsock.cpp
-index ec0a5477b9..f9941c7e77 100644
---- a/dom/media/webrtc/transport/nr_socket_prsock.cpp
-+++ b/dom/media/webrtc/transport/nr_socket_prsock.cpp
-@@ -96,6 +96,8 @@ nrappkit copyright:
- #include "nsCOMPtr.h"
- #include "nsComponentManagerUtils.h"
- #include "nsDebug.h"
-+#include "nsIProtocolProxyService.h"
-+#include "nsIProxyInfo.h"
- #include "nsISocketFilter.h"
- #include "nsISocketTransportService.h"
- #include "nsISupportsImpl.h"
-@@ -132,6 +134,8 @@ nrappkit copyright:
- #  undef strlcpy
- 
- #  include "mozilla/dom/network/UDPSocketChild.h"
-+#  include "mozilla/net/ProxyConfigLookup.h"
-+#  include "mozilla/net/WebrtcProxyConfig.h"
- 
- #  ifdef LOG_TEMP_INFO
- #    define LOG_INFO LOG_TEMP_INFO
-@@ -1021,7 +1025,40 @@ NrUdpRelaySocket::~NrUdpRelaySocket() { EndRelay(); }
- int NrUdpRelaySocket::create(nr_transport_addr* addr) {
-   int r = NrSocket::create(addr);
-   if (!r) {
--    association_ = net::WebrtcUdpAssociation::Start(this, config_);
-+    association_ = new net::Socks5UdpAssociation(this);
-+    // The parent resolves the proxy with the tab's load info, as for the
-+    // tab's own loads, so a context's proxy filter and its credentials apply.
-+    NS_DispatchToMainThread(NS_NewRunnableFunction(
-+        "NrUdpRelaySocket::LookupProxy",
-+        [association = association_, config = config_]() {
-+          auto onProxy = [association](nsIProxyInfo* aInfo, nsresult aStatus) {
-+            nsCString type, host, username, password;
-+            int32_t port = 0;
-+            if (NS_SUCCEEDED(aStatus) && aInfo) {
-+              aInfo->GetType(type);
-+              aInfo->GetHost(host);
-+              aInfo->GetPort(&port);
-+              aInfo->GetUsername(username);
-+              aInfo->GetPassword(password);
-+            }
-+            nsCOMPtr<nsIEventTarget> sts =
-+                do_GetService(NS_SOCKETTRANSPORTSERVICE_CONTRACTID);
-+            sts->Dispatch(NS_NewRunnableFunction(
-+                "NrUdpRelaySocket::OnProxy",
-+                [association, type, host, port, username, password]() {
-+                  association->Connect(type, host, port, username, password);
-+                }));
-+          };
-+          // The same resolution as WebrtcTCPSocket's, for the page's own URI.
-+          nsresult rv = net::ProxyConfigLookup::Create(
-+              std::function<void(nsIProxyInfo*, nsresult)>(onProxy), nullptr,
-+              nsIProtocolProxyService::RESOLVE_PREFER_HTTPS_PROXY |
-+                  nsIProtocolProxyService::RESOLVE_ALWAYS_TUNNEL,
-+              false, nullptr, Some(config->GetConfig().loadInfoArgs()));
-+          if (NS_FAILED(rv)) {
-+            onProxy(nullptr, rv);
-+          }
-+        }));
-   }
-   return r;
- }
-diff --git a/dom/media/webrtc/transport/nr_socket_prsock.h b/dom/media/webrtc/transport/nr_socket_prsock.h
-index 1361357ba7..8ca1108f5d 100644
---- a/dom/media/webrtc/transport/nr_socket_prsock.h
-+++ b/dom/media/webrtc/transport/nr_socket_prsock.h
-@@ -69,7 +69,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
- #include "transport_addr.h"
- 
- #if defined(MOZILLA_INTERNAL_API)
--#  include "WebrtcUdpAssociation.h"
-+#  include "mozilla/net/Socks5UdpAssociation.h"
- #endif
- 
- // Stub declaration for nICEr type
-@@ -216,7 +216,7 @@ class NrSocket : public NrSocketBase, public nsASocketHandler {
- // once. Only a datagram that stays on this host (StaysOnHost: the other end
- // of a page's loopback connection) leaves from this host socket.
- class NrUdpRelaySocket final : public NrSocket,
--                               public net::WebrtcUdpAssociationOwner {
-+                               public net::Socks5UdpAssociationOwner {
-  public:
-   explicit NrUdpRelaySocket(
-       const std::shared_ptr<NrSocketProxyConfig>& aConfig);
-@@ -231,7 +231,7 @@ class NrUdpRelaySocket final : public NrSocket,
-                  int line) override;
-   int cancel(int how) override;
- 
--  // net::WebrtcUdpAssociationOwner
-+  // net::Socks5UdpAssociationOwner
-   void OnRelayReady(const net::NetAddr& aRelay) override;
-   void OnRelayFailed() override;
- 
-@@ -243,7 +243,7 @@ class NrUdpRelaySocket final : public NrSocket,
-   enum class State { Associating, Relaying, Failed };
-   State state_ = State::Associating;
-   std::shared_ptr<NrSocketProxyConfig> config_;
--  RefPtr<net::WebrtcUdpAssociation> association_;
-+  RefPtr<net::Socks5UdpAssociation> association_;
-   // The socket that talks to the relay. It is not bound to the host address,
-   // so it leaves from the address the control connection does, which is the
-   // only one the relay accepts.
+diff --git a/dom/media/webrtc/transport/moz.build b/dom/media/webrtc/transport/moz.build
+index 6d5055ffde..8c58f125ad 100644
+--- a/dom/media/webrtc/transport/moz.build
++++ b/dom/media/webrtc/transport/moz.build
+@@ -90,6 +90,5 @@ SOURCE_HEADERS += [
+     "transportlayerloopback.h",
+     "transportlayersrtp.h",
+     "WebrtcTCPSocketWrapper.h",
+-    "WebrtcUdpAssociation.h",
+     "WebrtcUdpRelay.h",
+ ]
 diff --git a/dom/media/webrtc/transport/WebrtcUdpAssociation.cpp b/netwerk/base/Socks5UdpAssociation.cpp
 similarity index 72%
 rename from dom/media/webrtc/transport/WebrtcUdpAssociation.cpp
@@ -507,10 +528,10 @@ index 0000000000..b57ee15c08
 +
 +#endif  // mozilla_net_Socks5UdpAssociation_h
 diff --git a/netwerk/base/moz.build b/netwerk/base/moz.build
-index dde0f0da60..228fe2baea 100644
+index 4ad95d800e..10b19773b6 100644
 --- a/netwerk/base/moz.build
 +++ b/netwerk/base/moz.build
-@@ -176,6 +176,7 @@ EXPORTS.mozilla.net += [
+@@ -177,6 +177,7 @@ EXPORTS.mozilla.net += [
      "RedirectChannelRegistrar.h",
      "RequestContextService.h",
      "SimpleURIUnknownSchemes.h",
@@ -518,7 +539,7 @@ index dde0f0da60..228fe2baea 100644
      "SSLTokensCache.h",
      "ThrottleQueue.h",
  ]
-@@ -250,6 +251,7 @@ UNIFIED_SOURCES += [
+@@ -251,6 +252,7 @@ UNIFIED_SOURCES += [
      "SimpleBuffer.cpp",
      "SimpleChannel.cpp",
      "SimpleURIUnknownSchemes.cpp",
@@ -592,7 +613,7 @@ index 70621a068d..0fd5a7be8c 100644
    static void SerializeProxyInfo(nsProxyInfo* aProxyInfo,
                                   nsTArray<ProxyInfoCloneArgs>& aResult);
 diff --git a/netwerk/base/nsSocketTransport2.cpp b/netwerk/base/nsSocketTransport2.cpp
-index 2add2bcdaf..7ced53264f 100644
+index 040195ff0e..7513def454 100644
 --- a/netwerk/base/nsSocketTransport2.cpp
 +++ b/netwerk/base/nsSocketTransport2.cpp
 @@ -35,6 +35,7 @@
@@ -632,10 +653,10 @@ index ed81b052e2..cc710f3274 100644
  
   protected:
 diff --git a/netwerk/dns/TRR.cpp b/netwerk/dns/TRR.cpp
-index a960b375a0..fea243bd92 100644
+index eea27d823f..e21b3ca37f 100644
 --- a/netwerk/dns/TRR.cpp
 +++ b/netwerk/dns/TRR.cpp
-@@ -48,8 +48,39 @@ namespace mozilla {
+@@ -49,8 +49,39 @@ namespace mozilla {
  namespace net {
  
  NS_IMPL_ISUPPORTS_INHERITED(TRR, Runnable, nsIStreamListener, nsITimerCallback,
@@ -675,7 +696,7 @@ index a960b375a0..fea243bd92 100644
  NS_IMETHODIMP
  TRR::GetPriority(uint32_t* aPriority) {
    if (StaticPrefs::network_trr_high_priority_events()) {
-@@ -398,10 +429,14 @@ nsresult TRR::SendHTTPRequest() {
+@@ -395,10 +426,14 @@ nsresult TRR::SendHTTPRequest() {
      return rv;
    }
  
@@ -690,7 +711,7 @@ index a960b375a0..fea243bd92 100644
  
    // If the asyncOpen succeeded we can say that we actually attempted to
    // use the TRR connection.
-@@ -609,6 +644,7 @@ nsresult TRR::ReturnData(nsIChannel* aChannel) {
+@@ -606,6 +641,7 @@ nsresult TRR::ReturnData(nsIChannel* aChannel) {
          NS_SUCCEEDED(timedChan->GetResponseEnd(&end)) && !start.IsNull() &&
          !end.IsNull()) {
        trrFetchDurationNetworkOnly = Some(end - start);
@@ -698,7 +719,7 @@ index a960b375a0..fea243bd92 100644
      }
    }
  
-@@ -899,6 +935,7 @@ TRR::OnStopRequest(nsIRequest* aRequest, nsresult aStatusCode) {
+@@ -896,6 +932,7 @@ TRR::OnStopRequest(nsIRequest* aRequest, nsresult aStatusCode) {
    // The dtor will be run after the function returns
    LOG(("TRR:OnStopRequest %p %s %d failed=%d code=%X\n", this, mHost.get(),
         mType, mFailed, (unsigned int)aStatusCode));
@@ -745,7 +766,7 @@ index a476afd9ca..5c12b7ddf8 100644
    uint32_t mCnameLoop = kCnameChaseMax;  // loop detection counter
  
 diff --git a/netwerk/dns/TRRService.cpp b/netwerk/dns/TRRService.cpp
-index 8ec6a5667a..85081c1f09 100644
+index 03ebed0bea..6abaec4278 100644
 --- a/netwerk/dns/TRRService.cpp
 +++ b/netwerk/dns/TRRService.cpp
 @@ -8,6 +8,7 @@
@@ -819,10 +840,10 @@ index 8ec6a5667a..85081c1f09 100644
                              nsISupportsWeakReference)
  
 diff --git a/netwerk/dns/TRRService.h b/netwerk/dns/TRRService.h
-index f17c4fcd4d..868de12d79 100644
+index 23e9ecdb84..2ff8b98cfa 100644
 --- a/netwerk/dns/TRRService.h
 +++ b/netwerk/dns/TRRService.h
-@@ -100,6 +100,21 @@ class TRRService : public TRRServiceBase,
+@@ -97,6 +97,21 @@ class TRRService : public TRRServiceBase,
    // Only called when TRR mode changed.
    static void SetCurrentTRRMode(nsIDNSService::ResolverMode aMode);
  
@@ -845,10 +866,10 @@ index f17c4fcd4d..868de12d79 100644
  
    void DontUseTRRThread() { mDontUseTRRThread = true; }
 diff --git a/netwerk/protocol/http/AlternateServices.cpp b/netwerk/protocol/http/AlternateServices.cpp
-index 91cc428d47..e3a7c7a120 100644
+index 28258af7dc..458ba0ea3e 100644
 --- a/netwerk/protocol/http/AlternateServices.cpp
 +++ b/netwerk/protocol/http/AlternateServices.cpp
-@@ -458,7 +458,8 @@ void AltSvcMapping::GetConnectionInfo(
+@@ -455,7 +455,8 @@ void AltSvcMapping::GetConnectionInfo(
    ci = ci->Mutate()
             .SetInsecureScheme(!mHttps && !mMixedScheme)
             .SetHappyEyeballsEnabled(
@@ -858,7 +879,7 @@ index 91cc428d47..e3a7c7a120 100644
             .SetPrivate(mPrivate)
             .Finalize();
    ci.forget(outCI);
-@@ -905,7 +906,7 @@ void AltSvcCache::UpdateAltServiceMapping(
+@@ -873,7 +874,7 @@ void AltSvcCache::UpdateAltServiceMapping(
    }
  
    if (map->IsHttp3()) {
@@ -867,17 +888,23 @@ index 91cc428d47..e3a7c7a120 100644
      if (!isProxyAllowed) {
        LOG(
            ("AltSvcCache::UpdateAltServiceMapping %p map %p ignored h3 because "
-@@ -934,7 +935,8 @@ void AltSvcCache::UpdateAltServiceMapping(
-   // validation would resolve the host client-side and leak it outside a SOCKS
-   // remote-DNS proxy. TODO: handle this in the Happy Eyeballs code once it
-   // supports establishing proxy connections.
+@@ -897,11 +898,13 @@ void AltSvcCache::UpdateAltServiceMapping(
+   caps |= ci->GetAnonymous() ? NS_HTTP_LOAD_ANONYMOUS : 0;
+   caps |= NS_HTTP_ERROR_SOFTLY;
+ 
+-  // Only when there is no proxy (!pi), matching
++  // Only when there is no proxy, or (Camoucat) one that connects as direct,
++  // matching
+   // AltSvcMapping::GetConnectionInfo and Http3FirstAltSvcMapping: Happy
+   // Eyeballs cannot reach an h3 alternate through a CONNECT proxy yet, so
+   // validating one would hang (bug 2071358).
 -  if (StaticPrefs::network_http_happy_eyeballs_enabled() && !pi) {
 +  if (StaticPrefs::network_http_happy_eyeballs_enabled() &&
 +      (!pi || pi->ConnectsAsDirect())) {
      // Validating an h3 alternate must establish an h3 connection; don't let
      // Happy Eyeballs race h1/h2 and settle on a non-h3 connection.
      ci = ci->Mutate()
-@@ -1183,7 +1185,8 @@ void Http3FirstAltSvcMapping::GetConnectionInfo(
+@@ -1165,7 +1168,8 @@ void Http3FirstAltSvcMapping::GetConnectionInfo(
        mAlternateHost, mAlternatePort, mIsHttp3, false);
    ci = ci->Mutate()
             .SetHappyEyeballsEnabled(
@@ -943,7 +970,7 @@ index 86760ca45f..694692a7ab 100644
  
    // Notify that a transaction was removed directly from a per-window pending
 diff --git a/netwerk/protocol/http/ConnectionEstablisher.cpp b/netwerk/protocol/http/ConnectionEstablisher.cpp
-index e08fb4a1b3..ebf280bc20 100644
+index 107696c6f7..a6151f38de 100644
 --- a/netwerk/protocol/http/ConnectionEstablisher.cpp
 +++ b/netwerk/protocol/http/ConnectionEstablisher.cpp
 @@ -13,6 +13,8 @@
@@ -955,7 +982,7 @@ index e08fb4a1b3..ebf280bc20 100644
  #include "nsSocketTransportService2.h"
  
  // Log on level :5, instead of default :4.
-@@ -492,6 +494,16 @@ void TCPConnectionEstablisher::Close(nsresult aReason) {
+@@ -497,6 +499,16 @@ void TCPConnectionEstablisher::Close(nsresult aReason) {
    Finish(aReason);
  }
  
@@ -972,7 +999,7 @@ index e08fb4a1b3..ebf280bc20 100644
  nsresult TCPConnectionEstablisher::CreateAndConfigureSocketTransport() {
    nsresult rv = NS_OK;
    nsTArray<nsCString> socketTypes;
-@@ -763,6 +775,11 @@ void UDPConnectionEstablisher::Close(nsresult aReason) {
+@@ -811,6 +823,11 @@ void UDPConnectionEstablisher::Close(nsresult aReason) {
    Finish(aReason);
  }
  
@@ -985,10 +1012,10 @@ index e08fb4a1b3..ebf280bc20 100644
    LOG(
        ("UDPConnectionEstablisher::CreateAndConfigureUDPConn [this=%p "
 diff --git a/netwerk/protocol/http/ConnectionEstablisher.h b/netwerk/protocol/http/ConnectionEstablisher.h
-index ccd8a31fd0..a034146788 100644
+index 07b6e1d8c8..099bef354b 100644
 --- a/netwerk/protocol/http/ConnectionEstablisher.h
 +++ b/netwerk/protocol/http/ConnectionEstablisher.h
-@@ -74,6 +74,10 @@ class ConnectionEstablisher : public nsITransportEventSink,
+@@ -87,6 +87,10 @@ class ConnectionEstablisher : public nsITransportEventSink,
    void ClearResultConnection();
    HttpConnectionBase* ResultConn() const { return mResultConn; }
    virtual bool IsUDP() const { return false; }
@@ -999,7 +1026,7 @@ index ccd8a31fd0..a034146788 100644
    bool HasConnected() const { return mHasConnected; }
    bool RefusedForLocalAddress() const { return mRefusedForLocalAddress; }
  
-@@ -135,6 +139,7 @@ class TCPConnectionEstablisher : public ConnectionEstablisher,
+@@ -150,6 +154,7 @@ class TCPConnectionEstablisher : public ConnectionEstablisher,
    bool Start(DoneCallback&& aCallback) override;
    void ResetSpeculativeFlags() override;
    void Close(nsresult aReason) override;
@@ -1007,7 +1034,7 @@ index ccd8a31fd0..a034146788 100644
  
   private:
    ~TCPConnectionEstablisher();
-@@ -162,6 +167,7 @@ class UDPConnectionEstablisher : public ConnectionEstablisher {
+@@ -178,6 +183,7 @@ class UDPConnectionEstablisher : public ConnectionEstablisher {
    void ResetSpeculativeFlags() override {}
    void Close(nsresult aReason) override;
    bool IsUDP() const override { return true; }
@@ -1016,10 +1043,10 @@ index ccd8a31fd0..a034146788 100644
   private:
    ~UDPConnectionEstablisher();
 diff --git a/netwerk/protocol/http/DnsAndConnectSocket.cpp b/netwerk/protocol/http/DnsAndConnectSocket.cpp
-index 4d572c6f2a..57ce221725 100644
+index 3d54db8b44..b01dc57d1f 100644
 --- a/netwerk/protocol/http/DnsAndConnectSocket.cpp
 +++ b/netwerk/protocol/http/DnsAndConnectSocket.cpp
-@@ -70,7 +70,9 @@ DnsAndConnectSocket::DnsAndConnectSocket(nsHttpConnectionInfo* ci,
+@@ -71,7 +71,9 @@ DnsAndConnectSocket::DnsAndConnectSocket(nsHttpConnectionInfo* ci,
    LOG(("Creating DnsAndConnectSocket [this=%p trans=%p ent=%s key=%s]\n", this,
         trans, mConnInfo->Origin(), mConnInfo->HashKey().get()));
  
@@ -1030,7 +1057,7 @@ index 4d572c6f2a..57ce221725 100644
      mIsHttp3 = mConnInfo->IsHttp3ProxyConnection();
    } else {
      mIsHttp3 = mConnInfo->IsHttp3();
-@@ -246,6 +248,21 @@ nsresult DnsAndConnectSocket::SetupEvent(SetupEvents event) {
+@@ -247,6 +249,21 @@ nsresult DnsAndConnectSocket::SetupEvent(SetupEvents event) {
          mState = DnsAndSocketState::DONE;
        } else if (mPrimaryTransport.FirstResolving()) {
          mState = DnsAndSocketState::RESOLVING;
@@ -1052,7 +1079,7 @@ index 4d572c6f2a..57ce221725 100644
        } else if (!mIsHttp3 && mPrimaryTransport.ConnectingOrRetry()) {
          mState = DnsAndSocketState::CONNECTING;
          SetupBackupTimer();
-@@ -773,7 +790,7 @@ DnsAndConnectSocket::OnTransportStatus(nsITransport* trans, nsresult status,
+@@ -774,7 +791,7 @@ DnsAndConnectSocket::OnTransportStatus(nsITransport* trans, nsresult status,
      // (see nsHttpConnection::HandshakeDoneInternal) when
      // network.lna.defer_https_check is set; this avoids spurious prompts
      // when DNS misdirects a public hostname to a private address.
@@ -1061,7 +1088,7 @@ index 4d572c6f2a..57ce221725 100644
          StaticPrefs::network_lna_blocking()) {
        NetAddr peerAddr;
        if (NS_SUCCEEDED(transport->mSocketTransport->GetPeerAddr(&peerAddr))) {
-@@ -947,6 +964,11 @@ nsresult DnsAndConnectSocket::TransportSetup::Init(
+@@ -958,6 +975,11 @@ nsresult DnsAndConnectSocket::TransportSetup::Init(
      DnsAndConnectSocket* dnsAndSock) {
    nsresult rv;
    mSynStarted = TimeStamp::Now();
@@ -1074,18 +1101,18 @@ index 4d572c6f2a..57ce221725 100644
      mState = TransportSetup::TransportSetupState::CONNECTING;
      rv = SetupStreams(dnsAndSock);
 diff --git a/netwerk/protocol/http/HappyEyeballsConnectionAttempt.cpp b/netwerk/protocol/http/HappyEyeballsConnectionAttempt.cpp
-index e499817a90..70b9514ac2 100644
+index f4f6b36bea..0cb0f62e6c 100644
 --- a/netwerk/protocol/http/HappyEyeballsConnectionAttempt.cpp
 +++ b/netwerk/protocol/http/HappyEyeballsConnectionAttempt.cpp
 @@ -15,6 +15,7 @@
  #include "PendingTransactionInfo.h"
  #include "mozilla/StaticPrefs_network.h"
- #include "mozilla/net/NeckoChannelParams.h"
+ #include "mozilla/net/HttpActivityArgs.h"
 +#include "mozilla/net/TRRService.h"
  #include "nsDNSService2.h"
  #include "nsHttpConnectionMgr.h"
  #include "nsHttpHandler.h"
-@@ -40,6 +41,7 @@ using happy_eyeballs::happy_eyeballs_process_dns_response_aaaa;
+@@ -41,6 +42,7 @@ using happy_eyeballs::happy_eyeballs_process_dns_response_aaaa;
  using happy_eyeballs::happy_eyeballs_process_dns_response_https;
  using happy_eyeballs::happy_eyeballs_process_ech_retry;
  using happy_eyeballs::happy_eyeballs_process_output;
@@ -1093,7 +1120,7 @@ index e499817a90..70b9514ac2 100644
  
  static void NotifyConnectionActivity(nsHttpConnectionInfo* aConnInfo,
                                       uint32_t aSubtype) {
-@@ -553,6 +555,9 @@ nsresult HappyEyeballsConnectionAttempt::ProcessHappyEyeballsOutput() {
+@@ -631,6 +633,9 @@ nsresult HappyEyeballsConnectionAttempt::ProcessHappyEyeballsOutput() {
  
    nsresult rv = NS_OK;
  
@@ -1103,7 +1130,7 @@ index e499817a90..70b9514ac2 100644
    while (!IsTerminal()) {
      happy_eyeballs::Output event{};
      nsTArray<uint8_t> echConfig;
-@@ -877,6 +882,10 @@ void HappyEyeballsConnectionAttempt::DNSLookup(
+@@ -993,6 +998,10 @@ void HappyEyeballsConnectionAttempt::DNSLookup(
    if (NS_SUCCEEDED(rv) && request) {
      requestInfo->SetRequest(request);
      mDnsRequestTable.InsertOrUpdate(request, requestInfo);
@@ -1114,7 +1141,7 @@ index e499817a90..70b9514ac2 100644
      return;
    }
  
-@@ -1200,13 +1209,29 @@ void HappyEyeballsConnectionAttempt::CancelConnection(uint64_t aId) {
+@@ -1393,13 +1402,29 @@ void HappyEyeballsConnectionAttempt::CancelConnection(uint64_t aId) {
  
    RefPtr<ConnectionEstablisher> conn = mConnectionEstablisherTable.Get(aId);
    if (conn) {
@@ -1145,7 +1172,7 @@ index e499817a90..70b9514ac2 100644
  void HappyEyeballsConnectionAttempt::CloseHttpTransaction(
      happy_eyeballs::FailureReason aReason, ConnectionEntry* aEntry) {
    LOG(("HappyEyeballsConnectionAttempt::CloseHttpTransaction %p reason=%d",
-@@ -1738,7 +1763,7 @@ void HappyEyeballsConnectionAttempt::EnterDone() {
+@@ -1959,7 +1984,7 @@ void HappyEyeballsConnectionAttempt::EnterDone() {
    mConnectionEstablisherTable.Clear();
  
    for (auto& conn : establishers) {
@@ -1154,7 +1181,7 @@ index e499817a90..70b9514ac2 100644
    }
  
    if (mTimer) {
-@@ -1875,6 +1900,28 @@ void HappyEyeballsConnectionAttempt::Transition(State aNext,
+@@ -2096,6 +2121,28 @@ void HappyEyeballsConnectionAttempt::Transition(State aNext,
  
  void HappyEyeballsConnectionAttempt::PrintDiagnostics(nsCString& log) {}
  
@@ -1183,7 +1210,7 @@ index e499817a90..70b9514ac2 100644
  uint32_t HappyEyeballsConnectionAttempt::UnconnectedUDPConnsLength() const {
    uint32_t len = 0;
    for (auto iter = mConnectionEstablisherTable.ConstIter(); !iter.Done();
-@@ -1958,6 +2005,15 @@ HappyEyeballsConnectionAttempt::OnLookupComplete(nsICancelable* request,
+@@ -2183,6 +2230,15 @@ HappyEyeballsConnectionAttempt::OnLookupComplete(nsICancelable* request,
    happy_eyeballs::DnsRecordType type = info->Type();
    mDnsRequestTable.Remove(request);
  
@@ -1200,7 +1227,7 @@ index e499817a90..70b9514ac2 100644
      case happy_eyeballs::DnsRecordType::A:
        return OnARecord(rec, status, id);
 diff --git a/netwerk/protocol/http/HappyEyeballsConnectionAttempt.h b/netwerk/protocol/http/HappyEyeballsConnectionAttempt.h
-index 1bf8bf81e7..e221cfca3c 100644
+index 3b05fe1f51..5fabf86e5c 100644
 --- a/netwerk/protocol/http/HappyEyeballsConnectionAttempt.h
 +++ b/netwerk/protocol/http/HappyEyeballsConnectionAttempt.h
 @@ -198,6 +198,30 @@ class HappyEyeballsConnectionAttempt final : public ConnectionAttempt,
@@ -1234,7 +1261,7 @@ index 1bf8bf81e7..e221cfca3c 100644
    // Report the domain lookup span: domainLookupStart is the first DNS query
    // (any type), domainLookupEnd is the start of the first connection attempt.
    void DnsLookupTimings(TimeStamp& aStart, TimeStamp& aEnd) const;
-@@ -305,6 +329,13 @@ class HappyEyeballsConnectionAttempt final : public ConnectionAttempt,
+@@ -325,6 +349,13 @@ class HappyEyeballsConnectionAttempt final : public ConnectionAttempt,
  
    nsRefPtrHashtable<nsPtrHashKey<nsICancelable>, DnsRequestInfo>
        mDnsRequestTable;
@@ -1249,10 +1276,10 @@ index 1bf8bf81e7..e221cfca3c 100644
    nsRefPtrHashtable<nsUint64HashKey, ConnectionEstablisher>
        mConnectionEstablisherTable;
 diff --git a/netwerk/protocol/http/Http2Session.cpp b/netwerk/protocol/http/Http2Session.cpp
-index 92fe5508d5..b9d38b1703 100644
+index 72dd0f5d47..f013b57dd4 100644
 --- a/netwerk/protocol/http/Http2Session.cpp
 +++ b/netwerk/protocol/http/Http2Session.cpp
-@@ -2495,7 +2495,7 @@ nsresult Http2Session::RecvOrigin(Http2Session* self) {
+@@ -2514,7 +2514,7 @@ nsresult Http2Session::RecvOrigin(Http2Session* self) {
      return NS_OK;
    }
  
@@ -1262,10 +1289,10 @@ index 92fe5508d5..b9d38b1703 100644
      self->ResetDownstreamState();
      return NS_OK;
 diff --git a/netwerk/protocol/http/Http3Session.cpp b/netwerk/protocol/http/Http3Session.cpp
-index 6c3d72d113..0b02b1c5a9 100644
+index b671ebde5e..9359982bab 100644
 --- a/netwerk/protocol/http/Http3Session.cpp
 +++ b/netwerk/protocol/http/Http3Session.cpp
-@@ -2646,7 +2646,7 @@ bool Http3Session::RealJoinConnection(const nsACString& hostname, int32_t port,
+@@ -2743,7 +2743,7 @@ bool Http3Session::RealJoinConnection(const nsACString& hostname, int32_t port,
    }
  
    nsHttpConnectionInfo* ci = ConnectionInfo();
@@ -1275,10 +1302,10 @@ index 6c3d72d113..0b02b1c5a9 100644
                 "RealJoinConnection should not be called when using proxy");
      return false;
 diff --git a/netwerk/protocol/http/Http3Session.h b/netwerk/protocol/http/Http3Session.h
-index 430e0cb9d0..048889a398 100644
+index 2efcc8e77e..e886d0985f 100644
 --- a/netwerk/protocol/http/Http3Session.h
 +++ b/netwerk/protocol/http/Http3Session.h
-@@ -340,6 +340,16 @@ class Http3Session final : public Http3SessionBase,
+@@ -358,6 +358,16 @@ class Http3Session final : public Http3SessionBase,
        PRIntervalTime aRtt, bool aIsExtendedCONNECT);
    void SetIsInTunnel() { mIsInTunnel = true; }
  
@@ -1296,24 +1323,20 @@ index 430e0cb9d0..048889a398 100644
  
   private:
 diff --git a/netwerk/protocol/http/HttpBaseChannel.cpp b/netwerk/protocol/http/HttpBaseChannel.cpp
-index 0fbd16c901..e00e6e998e 100644
+index 78f38612d1..fe3e6c1f0f 100644
 --- a/netwerk/protocol/http/HttpBaseChannel.cpp
 +++ b/netwerk/protocol/http/HttpBaseChannel.cpp
-@@ -6760,9 +6760,9 @@ void HttpBaseChannel::DoDiagnosticAssertWhenOnStopNotCalledOnDestroy() {}
- 
- bool HttpBaseChannel::Http3Allowed() const {
+@@ -6811,7 +6811,7 @@ bool HttpBaseChannel::Http3Allowed() const {
+   // proxy host's HTTPS RR).
+   nsProxyInfo* proxyInfo = static_cast<nsProxyInfo*>(mProxyInfo.get());
    bool allowedProxyInfo =
--      mProxyInfo ? (static_cast<nsProxyInfo*>(mProxyInfo.get())->IsDirect() ||
--                    static_cast<nsProxyInfo*>(mProxyInfo.get())->IsHttp3Proxy())
--                 : true;
-+      mProxyInfo
-+          ? static_cast<nsProxyInfo*>(mProxyInfo.get())->CarriesHttp3()
-+          : true;
-   // TODO: When mUpgradeProtocolCallback is not null, we should allow HTTP/3 for
-   // connect-udp.
-   return !mUpgradeProtocolCallback && allowedProxyInfo &&
+-      mProxyInfo ? (proxyInfo->IsDirect() || proxyInfo->IsHttp3Proxy() ||
++      mProxyInfo ? (proxyInfo->CarriesHttp3() ||
+                     (proxyInfo->IsHTTPS() &&
+                      StaticPrefs::network_http_happy_eyeballs_proxy_enabled()))
+                  : true;
 diff --git a/netwerk/protocol/http/HttpConnectionUDP.cpp b/netwerk/protocol/http/HttpConnectionUDP.cpp
-index 4f5fdb9b87..afb848e395 100644
+index 3dd87ffea0..f2b249f327 100644
 --- a/netwerk/protocol/http/HttpConnectionUDP.cpp
 +++ b/netwerk/protocol/http/HttpConnectionUDP.cpp
 @@ -15,11 +15,14 @@
@@ -1342,7 +1365,7 @@ index 4f5fdb9b87..afb848e395 100644
    MOZ_ASSERT(mQueuedHttpConnectTransaction.IsEmpty(),
               "Should not have any queued transactions");
    MOZ_ASSERT(mQueuedConnectUdpTransaction.IsEmpty(),
-@@ -245,6 +252,26 @@ nsresult HttpConnectionUDP::Init(nsHttpConnectionInfo* info,
+@@ -249,6 +256,26 @@ nsresult HttpConnectionUDP::Init(nsHttpConnectionInfo* info,
      return mErrorBeforeConnect;
    }
  
@@ -1369,16 +1392,16 @@ index 4f5fdb9b87..afb848e395 100644
    nsCOMPtr<nsIDNSAddrRecord> dnsAddrRecord = do_QueryInterface(dnsRecord);
    if (!dnsAddrRecord) {
      return NS_ERROR_FAILURE;
-@@ -259,7 +286,7 @@ nsresult HttpConnectionUDP::Init(nsHttpConnectionInfo* info,
-           : (!mConnInfo->GetRoutedHost().IsEmpty() ? mConnInfo->RoutedPort()
-                                                    : mConnInfo->OriginPort());
+@@ -267,7 +294,7 @@ nsresult HttpConnectionUDP::Init(nsHttpConnectionInfo* info,
+                                         ? mConnInfo->RoutedPort()
+                                         : mConnInfo->OriginPort());
  
 -  nsresult rv = dnsAddrRecord->GetNextAddr(port, &peerAddr);
 +  rv = dnsAddrRecord->GetNextAddr(port, &peerAddr);
    if (NS_FAILED(rv)) {
      return rv;
    }
-@@ -299,6 +326,115 @@ nsresult HttpConnectionUDP::InitWithSocket(nsHttpConnectionInfo* info,
+@@ -307,6 +334,115 @@ nsresult HttpConnectionUDP::InitWithSocket(nsHttpConnectionInfo* info,
    return InitCommon(aSocket, aPeerAddr, callbacks, caps, true);
  }
  
@@ -1494,7 +1517,7 @@ index 4f5fdb9b87..afb848e395 100644
  nsresult HttpConnectionUDP::InitCommon(nsIUDPSocket* aSocket,
                                         const NetAddr& aPeerAddr,
                                         nsIInterfaceRequestor* callbacks,
-@@ -314,32 +450,12 @@ nsresult HttpConnectionUDP::InitCommon(nsIUDPSocket* aSocket,
+@@ -322,32 +458,12 @@ nsresult HttpConnectionUDP::InitCommon(nsIUDPSocket* aSocket,
      mSocket->MarkAsTRRServiceChannel();
    }
  
@@ -1528,7 +1551,7 @@ index 4f5fdb9b87..afb848e395 100644
    // get the resulting socket address.
    rv = mSocket->GetLocalAddr(getter_AddRefs(mSelfAddr));
    if (NS_FAILED(rv)) {
-@@ -389,6 +505,16 @@ nsresult HttpConnectionUDP::InitCommon(nsIUDPSocket* aSocket,
+@@ -397,6 +513,16 @@ nsresult HttpConnectionUDP::InitCommon(nsIUDPSocket* aSocket,
    mIsInTunnel = isInTunnel;
    if (mIsInTunnel) {
      mHttp3Session->SetIsInTunnel();
@@ -1545,7 +1568,7 @@ index 4f5fdb9b87..afb848e395 100644
    }
  
    ChangeConnectionState(ConnectionState::INITED);
-@@ -403,6 +529,14 @@ nsresult HttpConnectionUDP::InitCommon(nsIUDPSocket* aSocket,
+@@ -411,6 +537,14 @@ nsresult HttpConnectionUDP::InitCommon(nsIUDPSocket* aSocket,
      return rv;
    }
  
@@ -1560,7 +1583,7 @@ index 4f5fdb9b87..afb848e395 100644
    return NS_OK;
  }
  
-@@ -416,7 +550,7 @@ nsresult HttpConnectionUDP::Activate(nsAHttpTransaction* trans, uint32_t caps,
+@@ -424,7 +558,7 @@ nsresult HttpConnectionUDP::Activate(nsAHttpTransaction* trans, uint32_t caps,
    nsHttpTransaction* hTrans = trans->QueryHttpTransaction();
    nsHttpConnectionInfo* transCI = trans->ConnectionInfo();
    NetAddr peerAddr;
@@ -1569,7 +1592,7 @@ index 4f5fdb9b87..afb848e395 100644
        NS_SUCCEEDED(GetPeerAddr(&peerAddr))) {
      // set the targetIpAddressSpace in the transaction object, this might be
      // needed by the channel for determining the kind of LNA permissions and/or
-@@ -697,6 +831,13 @@ void HttpConnectionUDP::Close(nsresult reason, bool aIsShutdown) {
+@@ -711,6 +845,13 @@ void HttpConnectionUDP::Close(nsresult reason, bool aIsShutdown) {
    if (socket) {
      socket->Close();
    }
@@ -1583,7 +1606,7 @@ index 4f5fdb9b87..afb848e395 100644
    if (mHttp3Session) {
      mHttp3Session->SetCleanShutdown(true);
      mHttp3Session->Close(reason);
-@@ -1265,6 +1406,10 @@ NS_IMETHODIMP HttpConnectionUDP::OnPacketReceived(nsIUDPSocket* aSocket) {
+@@ -1287,6 +1428,10 @@ NS_IMETHODIMP HttpConnectionUDP::OnPacketReceived(nsIUDPSocket* aSocket) {
  
  NS_IMETHODIMP HttpConnectionUDP::OnStopListening(nsIUDPSocket* aSocket,
                                                   nsresult aStatus) {
@@ -1594,7 +1617,7 @@ index 4f5fdb9b87..afb848e395 100644
    // At this point, the UDP socket has already been closed. Set aIsShutdown to
    // true to ensure that mHttp3Session is also closed.
    CloseTransaction(mHttp3Session, aStatus, true);
-@@ -1279,6 +1424,11 @@ nsresult HttpConnectionUDP::GetSelfAddr(NetAddr* addr) {
+@@ -1301,6 +1446,11 @@ nsresult HttpConnectionUDP::GetSelfAddr(NetAddr* addr) {
  }
  
  nsresult HttpConnectionUDP::GetPeerAddr(NetAddr* addr) {
@@ -1680,12 +1703,12 @@ index b401912ab9..6f9171a53c 100644
    nsCOMPtr<nsINetAddr> mSelfAddr;
    nsCOMPtr<nsINetAddr> mPeerAddr;
 diff --git a/netwerk/protocol/http/TRRServiceChannel.cpp b/netwerk/protocol/http/TRRServiceChannel.cpp
-index 65b15c0abc..402c1771ce 100644
+index 6dd7919aab..5032d58213 100644
 --- a/netwerk/protocol/http/TRRServiceChannel.cpp
 +++ b/netwerk/protocol/http/TRRServiceChannel.cpp
-@@ -410,7 +410,12 @@ nsresult TRRServiceChannel::BeginConnect() {
-   // TODO: Bug 1622778 for using AltService in socket process.
-   StoreAllowAltSvc(XRE_IsParentProcess() && LoadAllowAltSvc());
+@@ -406,7 +406,12 @@ nsresult TRRServiceChannel::BeginConnect() {
+   RefPtr<nsHttpConnectionInfo> connInfo = new nsHttpConnectionInfo(
+       host, port, ""_ns, mUsername, proxyInfo, OriginAttributes(), isHttps);
    bool http2Allowed = !gHttpHandler->IsHttp2Excluded(connInfo);
 -  bool http3Allowed = Http3Allowed();
 +  // Camoucat: a query through a proxy is one over TCP (SetupTransaction), also
@@ -1727,10 +1750,10 @@ index 65b15c0abc..402c1771ce 100644
    mURI->GetScheme(scheme);
    bool isHttp = scheme.EqualsLiteral("http");
 diff --git a/netwerk/protocol/http/TlsHandshaker.cpp b/netwerk/protocol/http/TlsHandshaker.cpp
-index 5110e0af4a..0623bc8ab0 100644
+index 8073dfc776..f2276313b0 100644
 --- a/netwerk/protocol/http/TlsHandshaker.cpp
 +++ b/netwerk/protocol/http/TlsHandshaker.cpp
-@@ -132,7 +132,8 @@ nsresult TlsHandshaker::InitSSLParams(bool connectingToProxy,
+@@ -138,7 +138,8 @@ nsresult TlsHandshaker::InitSSLParams(bool connectingToProxy,
    }
  
    // If proxy is use or 0RTT is excluded for a origin, don't use early-data.
@@ -1740,7 +1763,7 @@ index 5110e0af4a..0623bc8ab0 100644
      ssl->DisableEarlyData();
    }
  
-@@ -282,7 +283,7 @@ void TlsHandshaker::Check0RttEnabled(nsITLSSocketControl* ssl) {
+@@ -289,7 +290,7 @@ void TlsHandshaker::Check0RttEnabled(nsITLSSocketControl* ssl) {
      }
    }
  
@@ -1750,18 +1773,18 @@ index 5110e0af4a..0623bc8ab0 100644
    }
  
 diff --git a/netwerk/protocol/http/happy_eyeballs_glue/src/lib.rs b/netwerk/protocol/http/happy_eyeballs_glue/src/lib.rs
-index c02ca3f640..2591980463 100644
+index d756220a40..3db2cb586a 100644
 --- a/netwerk/protocol/http/happy_eyeballs_glue/src/lib.rs
 +++ b/netwerk/protocol/http/happy_eyeballs_glue/src/lib.rs
-@@ -132,6 +132,7 @@ pub unsafe extern "C" fn happy_eyeballs_create(
-                 inner: he,
-                 profiler,
-                 metrics,
-+                relay_lag: Duration::ZERO,
-             });
+@@ -172,6 +172,7 @@ pub unsafe extern "C" fn happy_eyeballs_create(
+                     inner: he,
+                     profiler,
+                     metrics,
++                    relay_lag: Duration::ZERO,
+                 },
+             );
              boxed
-                 .profiler
-@@ -146,6 +147,15 @@ pub unsafe extern "C" fn happy_eyeballs_create(
+@@ -187,6 +188,15 @@ pub unsafe extern "C" fn happy_eyeballs_create(
      NS_OK
  }
  
@@ -1777,7 +1800,7 @@ index c02ca3f640..2591980463 100644
  #[no_mangle]
  pub unsafe extern "C" fn happy_eyeballs_process_dns_response_a(
      he: *mut HappyEyeballs,
-@@ -278,9 +288,17 @@ pub struct HappyEyeballs {
+@@ -325,9 +335,17 @@ pub struct HappyEyeballs {
      inner: happy_eyeballs::HappyEyeballs,
      profiler: profiler::Profiler,
      metrics: metrics::Metrics,
@@ -1795,7 +1818,7 @@ index c02ca3f640..2591980463 100644
      fn process_dns_response_a(
          &mut self,
          id: u64,
-@@ -303,7 +321,7 @@ impl HappyEyeballs {
+@@ -350,7 +368,7 @@ impl HappyEyeballs {
  
          let result = happy_eyeballs::DnsResult::A(Ok(addrs));
          let input = happy_eyeballs::Input::DnsResult { id, result, stale };
@@ -1804,16 +1827,16 @@ index c02ca3f640..2591980463 100644
  
          NS_OK
      }
-@@ -330,7 +348,7 @@ impl HappyEyeballs {
- 
-         let result = happy_eyeballs::DnsResult::Aaaa(Ok(addrs));
+@@ -382,7 +400,7 @@ impl HappyEyeballs {
+         let result =
+             happy_eyeballs::DnsResult::Aaaa(Ok(addrs.into_iter().map(Into::into).collect()));
          let input = happy_eyeballs::Input::DnsResult { id, result, stale };
 -        self.inner.process_input(input, Instant::now());
 +        self.inner.process_input(input, self.now());
  
          NS_OK
      }
-@@ -404,7 +422,7 @@ impl HappyEyeballs {
+@@ -456,7 +474,7 @@ impl HappyEyeballs {
  
          let result = happy_eyeballs::DnsResult::Https(Ok(infos));
          let input = happy_eyeballs::Input::DnsResult { id, result, stale };
@@ -1822,7 +1845,7 @@ index c02ca3f640..2591980463 100644
  
          NS_OK
      }
-@@ -426,7 +444,7 @@ impl HappyEyeballs {
+@@ -478,7 +496,7 @@ impl HappyEyeballs {
          };
  
          let input = happy_eyeballs::Input::ConnectionResult { id, result };
@@ -1831,7 +1854,7 @@ index c02ca3f640..2591980463 100644
  
          NS_OK
      }
-@@ -440,7 +458,7 @@ impl HappyEyeballs {
+@@ -492,7 +510,7 @@ impl HappyEyeballs {
          ));
  
          let input = happy_eyeballs::Input::ConnectionResult { id, result };
@@ -1840,7 +1863,7 @@ index c02ca3f640..2591980463 100644
  
          NS_OK
      }
-@@ -451,7 +469,7 @@ impl HappyEyeballs {
+@@ -503,7 +521,7 @@ impl HappyEyeballs {
          ech_config: &mut ThinVec<u8>,
          dns_hostname: &mut nsACString,
      ) -> nsresult {
@@ -1850,10 +1873,10 @@ index c02ca3f640..2591980463 100644
          dns_hostname.truncate();
          match out {
 diff --git a/netwerk/protocol/http/moz.build b/netwerk/protocol/http/moz.build
-index 101ab978e2..48aca5bb7b 100644
+index c4e5ee66dd..5426964168 100644
 --- a/netwerk/protocol/http/moz.build
 +++ b/netwerk/protocol/http/moz.build
-@@ -232,6 +232,7 @@ LOCAL_INCLUDES += [
+@@ -214,6 +214,7 @@ LOCAL_INCLUDES += [
      "/netwerk/cookie",
      "/netwerk/dns",
      "/netwerk/ipc",
@@ -1862,24 +1885,24 @@ index 101ab978e2..48aca5bb7b 100644
      "/netwerk/url-classifier",
  ]
 diff --git a/netwerk/protocol/http/nsHttpChannel.cpp b/netwerk/protocol/http/nsHttpChannel.cpp
-index b853659920..5fe6f2ec87 100644
+index 52d213224f..20b44eb2cd 100644
 --- a/netwerk/protocol/http/nsHttpChannel.cpp
 +++ b/netwerk/protocol/http/nsHttpChannel.cpp
-@@ -8346,7 +8346,8 @@ nsresult nsHttpChannel::BeginConnect() {
+@@ -8374,7 +8374,8 @@ nsresult nsHttpChannel::BeginConnect() {
        return false;
      }
  
--    if (mProxyInfo) {
+-    if (mProxyInfo &&
 +    // Camoucat: a proxy that connects as direct races as no proxy does.
-+    if (!mConnectionInfo->ConnectsAsDirect()) {
++    if (!mConnectionInfo->ConnectsAsDirect() &&
+         !StaticPrefs::network_http_happy_eyeballs_proxy_enabled()) {
        return false;
      }
- 
 diff --git a/netwerk/protocol/http/nsHttpConnection.cpp b/netwerk/protocol/http/nsHttpConnection.cpp
-index 33d5659b50..add5762755 100644
+index 65b21a3f51..93dc8d18e6 100644
 --- a/netwerk/protocol/http/nsHttpConnection.cpp
 +++ b/netwerk/protocol/http/nsHttpConnection.cpp
-@@ -611,7 +611,7 @@ nsresult nsHttpConnection::Activate(nsAHttpTransaction* trans, uint32_t caps,
+@@ -628,7 +628,7 @@ nsresult nsHttpConnection::Activate(nsAHttpTransaction* trans, uint32_t caps,
    // See Bug 1968908
    nsHttpTransaction* httpTrans = mTransaction->QueryHttpTransaction();
  
@@ -1888,7 +1911,7 @@ index 33d5659b50..add5762755 100644
      NetAddr peerAddr;
      httpTrans->Connection()->GetPeerAddr(&peerAddr);
      auto addrSpace = peerAddr.GetIpAddressSpace();
-@@ -715,7 +715,7 @@ nsresult nsHttpConnection::AddTransaction(nsAHttpTransaction* httpTransaction,
+@@ -741,7 +741,7 @@ nsresult nsHttpConnection::AddTransaction(nsAHttpTransaction* httpTransaction,
    // info of the transaction to ensure it is routed on the right tunnel
    nsHttpTransaction* httpTrans = httpTransaction->QueryHttpTransaction();
    nsHttpConnectionInfo* transCI = httpTransaction->ConnectionInfo();
@@ -1897,7 +1920,7 @@ index 33d5659b50..add5762755 100644
      // this is a httptransaction object, being dispatched into a H2 session
      // ensure it does not violate local network access.
      NetAddr peerAddr;
-@@ -2576,7 +2576,8 @@ void nsHttpConnection::HandshakeDoneInternal() {
+@@ -2646,7 +2646,8 @@ void nsHttpConnection::HandshakeDoneInternal() {
    // failure tears down the HE attempt and propagates
    // NS_ERROR_LOCAL_NETWORK_ACCESS_DENIED to the real txn so the channel
    // can run its prompt-and-replay path.
@@ -1908,10 +1931,10 @@ index 33d5659b50..add5762755 100644
        StaticPrefs::network_lna_defer_https_check()) {
      NetAddr peerAddr;
 diff --git a/netwerk/protocol/http/nsHttpConnectionInfo.cpp b/netwerk/protocol/http/nsHttpConnectionInfo.cpp
-index cf3ccd7190..877fc0a6a4 100644
+index 8ca9fe025d..773ce6ea96 100644
 --- a/netwerk/protocol/http/nsHttpConnectionInfo.cpp
 +++ b/netwerk/protocol/http/nsHttpConnectionInfo.cpp
-@@ -693,6 +693,21 @@ bool nsHttpConnectionInfo::UsingProxy() const {
+@@ -606,6 +606,21 @@ bool nsHttpConnectionInfo::UsingProxy() const {
    return !mProxyInfo->IsDirect();
  }
  
@@ -1934,10 +1957,10 @@ index cf3ccd7190..877fc0a6a4 100644
    NetAddr netAddr;
    // If the host/proxy host is not an IP address literal, return false.
 diff --git a/netwerk/protocol/http/nsHttpConnectionInfo.h b/netwerk/protocol/http/nsHttpConnectionInfo.h
-index 2c272acae9..77ac82c3d4 100644
+index 3fa428049a..2859f126ed 100644
 --- a/netwerk/protocol/http/nsHttpConnectionInfo.h
 +++ b/netwerk/protocol/http/nsHttpConnectionInfo.h
-@@ -253,6 +253,16 @@ class nsHttpConnectionInfo final : public ARefBase {
+@@ -246,6 +246,16 @@ class nsHttpConnectionInfo final : public ARefBase {
    // Returns true for any kind of proxy (http, socks, https, etc..)
    bool UsingProxy() const;
  
@@ -1955,10 +1978,10 @@ index 2c272acae9..77ac82c3d4 100644
    bool UsingHttpProxy() const { return mUsingHttpProxy || mUsingHttpsProxy; }
  
 diff --git a/netwerk/protocol/http/nsHttpConnectionMgr.cpp b/netwerk/protocol/http/nsHttpConnectionMgr.cpp
-index 12f9f87ce6..9e64269123 100644
+index 4f9ccc5e0a..65d3d999b7 100644
 --- a/netwerk/protocol/http/nsHttpConnectionMgr.cpp
 +++ b/netwerk/protocol/http/nsHttpConnectionMgr.cpp
-@@ -810,6 +810,15 @@ HttpConnectionBase* nsHttpConnectionMgr::FindCoalescableConnectionByHashKey(
+@@ -816,6 +816,15 @@ HttpConnectionBase* nsHttpConnectionMgr::FindCoalescableConnectionByHashKey(
        continue;
      }
  
@@ -1974,7 +1997,7 @@ index 12f9f87ce6..9e64269123 100644
      // Check this is a match and not a hash collision.
      const nsCString& matchKey = listOfWeakConns->ElementAt(j).mKey;
      if (matchKey != key.mString) {
-@@ -4201,6 +4210,42 @@ void nsHttpConnectionMgr::CheckTransInPendingQueue(nsHttpTransaction* aTrans) {
+@@ -4275,6 +4284,42 @@ void nsHttpConnectionMgr::CheckTransInPendingQueue(nsHttpTransaction* aTrans) {
    MOZ_ASSERT(!foundInPendingQ);
  }
  
@@ -2018,10 +2041,10 @@ index 12f9f87ce6..9e64269123 100644
      nsHttpConnectionInfo* ci, nsresult aError) {
    ConnectionEntry* ent = mCT.GetWeak(ci->HashKey());
 diff --git a/netwerk/protocol/http/nsHttpConnectionMgr.h b/netwerk/protocol/http/nsHttpConnectionMgr.h
-index 62bdede38a..b13b1f63cd 100644
+index a38d9cec9a..14a214fff6 100644
 --- a/netwerk/protocol/http/nsHttpConnectionMgr.h
 +++ b/netwerk/protocol/http/nsHttpConnectionMgr.h
-@@ -213,6 +213,13 @@ class nsHttpConnectionMgr final : public HttpConnectionMgrShell,
+@@ -220,6 +220,13 @@ class nsHttpConnectionMgr final : public HttpConnectionMgrShell,
    // connection
    bool BeConservativeIfProxied(nsIProxyInfo* proxy);
  
@@ -2036,10 +2059,10 @@ index 62bdede38a..b13b1f63cd 100644
                                               nsresult aError);
    void SetRetryDifferentIPFamilyForHttp3(nsHttpConnectionInfo* ci,
 diff --git a/netwerk/protocol/http/nsHttpTransaction.cpp b/netwerk/protocol/http/nsHttpTransaction.cpp
-index 25e215ddff..d1e73abab5 100644
+index ec5078720d..2a3f6222b2 100644
 --- a/netwerk/protocol/http/nsHttpTransaction.cpp
 +++ b/netwerk/protocol/http/nsHttpTransaction.cpp
-@@ -9,6 +9,7 @@
+@@ -10,6 +10,7 @@
  #include <utility>
  
  #include "HTTPSRecordResolver.h"
@@ -2047,7 +2070,7 @@ index 25e215ddff..d1e73abab5 100644
  #include "HttpLog.h"
  #include "MockHttpAuth.h"
  #include "NSSErrorsService.h"
-@@ -2138,6 +2139,14 @@ nsresult nsHttpTransaction::Restart() {
+@@ -2165,6 +2166,14 @@ nsresult nsHttpTransaction::Restart() {
      }
    }
  
@@ -2062,7 +2085,7 @@ index 25e215ddff..d1e73abab5 100644
    // Reset mDoNotRemoveAltSvc for the next try.
    mDoNotRemoveAltSvc = false;
    mResumptionAttempted = false;
-@@ -3925,6 +3934,11 @@ void nsHttpTransaction::MaybeCancelFallbackTimer() {
+@@ -3946,6 +3955,11 @@ void nsHttpTransaction::MaybeCancelFallbackTimer() {
      mHttp3TunnelFallbackTimer->Cancel();
      mHttp3TunnelFallbackTimer = nullptr;
    }
@@ -2074,7 +2097,7 @@ index 25e215ddff..d1e73abab5 100644
  }
  
  void nsHttpTransaction::OnBackupConnectionReady(bool aTriggeredByHTTPSRR) {
-@@ -3941,6 +3955,18 @@ void nsHttpTransaction::OnBackupConnectionReady(bool aTriggeredByHTTPSRR) {
+@@ -3962,6 +3976,18 @@ void nsHttpTransaction::OnBackupConnectionReady(bool aTriggeredByHTTPSRR) {
      return;
    }
  
@@ -2093,7 +2116,7 @@ index 25e215ddff..d1e73abab5 100644
    if (mConnection) {
      if (mConnection->Version() != HttpVersion::v3_0) {
        LOG(("Already have non-HTTP/3 conn:%p", mConnection.get()));
-@@ -3994,15 +4020,82 @@ static void CreateBackupConnection(
+@@ -4015,15 +4041,82 @@ static void CreateBackupConnection(
      trans->SetParallelSpeculativeConnectLimit(limit);
      trans->SetIgnoreIdle(true);
    }
@@ -2176,7 +2199,7 @@ index 25e215ddff..d1e73abab5 100644
  
    if (mConnInfo->IsHttp3ProxyConnection()) {
      mBackupConnInfo = mConnInfo->CreateConnectUDPFallbackConnInfo();
-@@ -4063,6 +4156,11 @@ void nsHttpTransaction::OnFastFallbackTimer() {
+@@ -4084,6 +4177,11 @@ void nsHttpTransaction::OnFastFallbackTimer() {
         mConnected));
  
    mFastFallbackTimer = nullptr;
@@ -2188,7 +2211,7 @@ index 25e215ddff..d1e73abab5 100644
  
    MOZ_ASSERT(mHTTPSSVCRecord && mOrigConnInfo);
    if (!mHTTPSSVCRecord || !mOrigConnInfo) {
-@@ -4149,6 +4247,9 @@ nsHttpTransaction::Notify(nsITimer* aTimer) {
+@@ -4170,6 +4268,9 @@ nsHttpTransaction::Notify(nsITimer* aTimer) {
      OnHttp3BackupTimer();
    } else if (aTimer == mHttp3TunnelFallbackTimer) {
      OnHttp3TunnelFallbackTimer();
@@ -2199,10 +2222,10 @@ index 25e215ddff..d1e73abab5 100644
  
    return NS_OK;
 diff --git a/netwerk/protocol/http/nsHttpTransaction.h b/netwerk/protocol/http/nsHttpTransaction.h
-index f64b29316e..cb477f10ce 100644
+index 2ebc0a3d3e..bc1812673d 100644
 --- a/netwerk/protocol/http/nsHttpTransaction.h
 +++ b/netwerk/protocol/http/nsHttpTransaction.h
-@@ -134,6 +134,7 @@ class nsHttpTransaction final : public nsAHttpTransaction,
+@@ -128,6 +128,7 @@ class nsHttpTransaction final : public nsAHttpTransaction,
    nsIRequestContext* RequestContext() override { return mRequestContext.get(); }
    void DispatchedAsBlocking();
    void RemoveDispatchedAsBlocking();
@@ -2210,7 +2233,7 @@ index f64b29316e..cb477f10ce 100644
  
    void DisableSpdy() override;
    void DisableHttp2ForProxy() override;
-@@ -651,6 +652,8 @@ class nsHttpTransaction final : public nsAHttpTransaction,
+@@ -648,6 +649,8 @@ class nsHttpTransaction final : public nsAHttpTransaction,
    // Starts the timer that opens a TCP backup connection if this HTTP/3
    // transaction is not connected in time. Only the first call has an effect.
    void MaybeStartHttp3BackupTimer();
@@ -2218,8 +2241,8 @@ index f64b29316e..cb477f10ce 100644
 +  bool FallbackWaitsForRelay(nsCOMPtr<nsITimer>& aTimer, uint32_t aDelay);
  
   private:
-   TransactionObserverFunc mTransactionObserver;
-@@ -699,6 +702,14 @@ class nsHttpTransaction final : public nsAHttpTransaction,
+   NetAddr mSelfAddr;
+@@ -695,6 +698,14 @@ class nsHttpTransaction final : public nsAHttpTransaction,
    nsCOMPtr<nsITimer> mFastFallbackTimer;
    nsCOMPtr<nsITimer> mHttp3BackupTimer;
    nsCOMPtr<nsITimer> mHttp3TunnelFallbackTimer;
@@ -2235,7 +2258,7 @@ index f64b29316e..cb477f10ce 100644
    // The value of mConnInfo when this transaction was activated.
    // Describes the server that the associated connection is connected to.
 diff --git a/netwerk/socket/neqo_glue/NeqoHttp3Conn.h b/netwerk/socket/neqo_glue/NeqoHttp3Conn.h
-index 262d273b38..ed1bc34605 100644
+index 0188ef816e..cee61c5f76 100644
 --- a/netwerk/socket/neqo_glue/NeqoHttp3Conn.h
 +++ b/netwerk/socket/neqo_glue/NeqoHttp3Conn.h
 @@ -51,6 +51,16 @@ class NeqoHttp3Conn final {
@@ -2256,10 +2279,10 @@ index 262d273b38..ed1bc34605 100644
      return neqo_http3conn_tls_info(this, aSecInfo);
    }
 diff --git a/netwerk/socket/neqo_glue/src/lib.rs b/netwerk/socket/neqo_glue/src/lib.rs
-index 1a83cf7735..d0da650595 100644
+index 03f749e031..f19b345fdf 100644
 --- a/netwerk/socket/neqo_glue/src/lib.rs
 +++ b/netwerk/socket/neqo_glue/src/lib.rs
-@@ -63,6 +63,8 @@ use winapi::{
+@@ -62,6 +62,8 @@ use winapi::{
  use xpcom::{AtomicRefcnt, RefCounted, RefPtr};
  use zlib_rs::{decompress_slice, InflateConfig, ReturnCode};
  
@@ -2268,7 +2291,7 @@ index 1a83cf7735..d0da650595 100644
  std::thread_local! {
      static RECV_BUF: RefCell<neqo_udp::RecvBuf> = RefCell::new(neqo_udp::RecvBuf::default());
  }
-@@ -132,6 +134,9 @@ pub struct NeqoHttp3Conn {
+@@ -131,6 +133,9 @@ pub struct NeqoHttp3Conn {
      /// Buffered outbound datagram from previous send that failed with
      /// WouldBlock. To be sent once UDP socket has write-availability again.
      buffered_outbound_datagram: Option<datagram::Batch>,
@@ -2278,7 +2301,7 @@ index 1a83cf7735..d0da650595 100644
  
      datagram_segment_size_sent: LocalMemoryDistribution<'static>,
      datagram_segment_size_received: LocalMemoryDistribution<'static>,
-@@ -190,6 +195,51 @@ fn mock_udp_send_would_block(dest: SocketAddr) -> bool {
+@@ -193,6 +198,51 @@ fn mock_udp_send_error(dest: SocketAddr) -> Option<io::ErrorKind> {
      }
  }
  
@@ -2288,11 +2311,11 @@ index 1a83cf7735..d0da650595 100644
 +    let borrowed = {
 +        use std::os::fd::{BorrowedFd, RawFd};
 +        if socket == -1 {
-+            qerror!("got invalid socked {}", socket);
++            error!("got invalid socked {}", socket);
 +            return Err(NS_ERROR_INVALID_ARG);
 +        }
 +        let raw: RawFd = socket.try_into().map_err(|e| {
-+            qerror!("got invalid socked {}: {}", socket, e);
++            error!("got invalid socked {}: {}", socket, e);
 +            NS_ERROR_INVALID_ARG
 +        })?;
 +        unsafe { BorrowedFd::borrow_raw(raw) }
@@ -2301,17 +2324,17 @@ index 1a83cf7735..d0da650595 100644
 +    let borrowed = {
 +        use std::os::windows::io::{BorrowedSocket, RawSocket};
 +        if socket as usize == winapi::um::winsock2::INVALID_SOCKET {
-+            qerror!("got invalid socked {}", socket);
++            error!("got invalid socked {}", socket);
 +            return Err(NS_ERROR_INVALID_ARG);
 +        }
 +        let raw: RawSocket = socket.try_into().map_err(|e| {
-+            qerror!("got invalid socked {}: {}", socket, e);
++            error!("got invalid socked {}: {}", socket, e);
 +            NS_ERROR_INVALID_ARG
 +        })?;
 +        unsafe { BorrowedSocket::borrow_raw(raw) }
 +    };
 +    let s = neqo_udp::Socket::new(borrowed).map_err(|e| {
-+        qerror!("failed to initialize socket {}: {}", socket, e);
++        error!("failed to initialize socket {}: {}", socket, e);
 +        into_nsresult(&e)
 +    })?;
 +    // Called after Socket::new (which sets up IP_RECVTOS etc.) since
@@ -2330,7 +2353,7 @@ index 1a83cf7735..d0da650595 100644
  fn netaddr_to_socket_addr(arg: *const NetAddr) -> Result<SocketAddr, nsresult> {
      if arg.is_null() {
          return Err(NS_ERROR_INVALID_ARG);
-@@ -403,51 +453,7 @@ impl NeqoHttp3Conn {
+@@ -407,51 +457,7 @@ impl NeqoHttp3Conn {
          // Nss init.
          init().map_err(|_| NS_ERROR_UNEXPECTED)?;
  
@@ -2340,11 +2363,11 @@ index 1a83cf7735..d0da650595 100644
 -                let borrowed = {
 -                    use std::os::fd::{BorrowedFd, RawFd};
 -                    if socket == -1 {
--                        qerror!("got invalid socked {}", socket);
+-                        error!("got invalid socked {}", socket);
 -                        return Err(NS_ERROR_INVALID_ARG);
 -                    }
 -                    let raw: RawFd = socket.try_into().map_err(|e| {
--                        qerror!("got invalid socked {}: {}", socket, e);
+-                        error!("got invalid socked {}: {}", socket, e);
 -                        NS_ERROR_INVALID_ARG
 -                    })?;
 -                    unsafe { BorrowedFd::borrow_raw(raw) }
@@ -2353,17 +2376,17 @@ index 1a83cf7735..d0da650595 100644
 -                let borrowed = {
 -                    use std::os::windows::io::{BorrowedSocket, RawSocket};
 -                    if socket as usize == winapi::um::winsock2::INVALID_SOCKET {
--                        qerror!("got invalid socked {}", socket);
+-                        error!("got invalid socked {}", socket);
 -                        return Err(NS_ERROR_INVALID_ARG);
 -                    }
 -                    let raw: RawSocket = socket.try_into().map_err(|e| {
--                        qerror!("got invalid socked {}: {}", socket, e);
+-                        error!("got invalid socked {}: {}", socket, e);
 -                        NS_ERROR_INVALID_ARG
 -                    })?;
 -                    unsafe { BorrowedSocket::borrow_raw(raw) }
 -                };
 -                let s = neqo_udp::Socket::new(borrowed).map_err(|e| {
--                    qerror!("failed to initialize socket {}: {}", socket, e);
+-                    error!("failed to initialize socket {}: {}", socket, e);
 -                    into_nsresult(&e)
 -                })?;
 -                // Called after Socket::new (which sets up IP_RECVTOS etc.) since
@@ -2383,7 +2406,7 @@ index 1a83cf7735..d0da650595 100644
  
          let origin_conv = str::from_utf8(origin).map_err(|_| NS_ERROR_INVALID_ARG)?;
  
-@@ -642,6 +648,7 @@ impl NeqoHttp3Conn {
+@@ -651,6 +657,7 @@ impl NeqoHttp3Conn {
              datagram_segments_received: networking::http_3_udp_datagram_segments_received
                  .start_buffer(),
              buffered_outbound_datagram: None,
@@ -2391,7 +2414,7 @@ index 1a83cf7735..d0da650595 100644
              would_block_counter: WouldBlockCounter::new(),
              webtransport_send_groups: HashMap::new(),
              #[cfg(not(target_os = "android"))]
-@@ -1280,7 +1287,19 @@ pub unsafe extern "C" fn neqo_http3conn_process_input(
+@@ -1300,7 +1307,19 @@ pub unsafe extern "C" fn neqo_http3conn_process_input(
                  d
              });
  
@@ -2412,10 +2435,10 @@ index 1a83cf7735..d0da650595 100644
  
              conn.datagram_size_received.accumulate(sum as u64);
              conn.datagram_segments_received.accumulate(segment_count);
-@@ -1375,6 +1394,14 @@ pub extern "C" fn neqo_http3conn_process_output_and_send(
-     set_timer_func: SetTimerFunc,
- ) -> ProcessOutputAndSendResult {
-     let mut bytes_written: usize = 0;
+@@ -1406,6 +1425,14 @@ pub extern "C" fn neqo_http3conn_process_output_and_send(
+     )
+     .entered();
+ 
 +    // Camoucat: until the SOCKS5 relay is known the handshake has nowhere to
 +    // go, and it must not start its timers either.
 +    if conn.socks5.as_ref().is_some_and(socks5::Relay::pending) {
@@ -2424,47 +2447,47 @@ index 1a83cf7735..d0da650595 100644
 +            bytes_written: 0,
 +        };
 +    }
-     loop {
-         let Ok(max_gso_segments) = min(
-             static_prefs::pref!("network.http.http3.max_gso_segments")
-@@ -1385,6 +1412,7 @@ pub extern "C" fn neqo_http3conn_process_output_and_send(
+     let mut bytes_written: usize = 0;
+     let mut segments_sent: u64 = 0;
+     let result = loop {
+@@ -1418,6 +1445,7 @@ pub extern "C" fn neqo_http3conn_process_output_and_send(
                  .expect("non NSPR IO")
                  .max_gso_segments(),
          )
 +        .min(conn.socks5.as_ref().map_or(usize::MAX, |_| socks5::MAX_SEGMENTS))
          .try_into() else {
-             qerror!("Socket return GSO size of 0");
-             return ProcessOutputAndSendResult {
-@@ -1417,10 +1445,18 @@ pub extern "C" fn neqo_http3conn_process_output_and_send(
-                     };
+             error!("Socket return GSO size of 0");
+             break NS_ERROR_UNEXPECTED;
+@@ -1444,9 +1472,16 @@ pub extern "C" fn neqo_http3conn_process_output_and_send(
+                     break NS_ERROR_CONNECTION_REFUSED;
                  }
  
+-                let send_result = match mock_udp_send_error(dg.destination()) {
+-                    Some(kind) => Err(io::Error::from(kind)),
+-                    None => conn.socket.as_mut().expect("non NSPR IO").send(&dg),
 +                // Camoucat: behind a SOCKS5 proxy the batch goes to the relay,
 +                // or nowhere when the proxy carries no UDP.
 +                let wire = match conn.socks5.as_ref() {
 +                    Some(relay) => relay.wrap(&dg).map(Cow::Owned),
 +                    None => Some(Cow::Borrowed(&dg)),
 +                };
-                 let send_result = if mock_udp_send_would_block(dg.destination()) {
-                     Err(io::Error::from(io::ErrorKind::WouldBlock))
-+                } else if let Some(wire) = wire.as_deref() {
-+                    conn.socket.as_mut().expect("non NSPR IO").send(wire)
-                 } else {
--                    conn.socket.as_mut().expect("non NSPR IO").send(&dg)
-+                    Ok(())
++                let send_result = match (mock_udp_send_error(dg.destination()), wire.as_deref()) {
++                    (Some(kind), _) => Err(io::Error::from(kind)),
++                    (None, Some(wire)) => conn.socket.as_mut().expect("non NSPR IO").send(wire),
++                    (None, None) => Ok(()),
                  };
                  match send_result {
                      Ok(()) => {}
-@@ -1457,7 +1493,7 @@ pub extern "C" fn neqo_http3conn_process_output_and_send(
+@@ -1480,7 +1515,7 @@ pub extern "C" fn neqo_http3conn_process_output_and_send(
                          // <https://github.com/quinn-rs/quinn/issues/2399>.
-                         qdebug!("Failed to send datagram batch size {} with error {e}. Missing GSO support? Resending as individual datagrams.", dg.num_datagrams());
+                         debug!("Failed to send datagram batch size {} with error {e}. Missing GSO support? Resending as individual datagrams.", dg.num_datagrams());
                          let socket = conn.socket.as_mut().expect("non NSPR IO");
 -                        for single in dg.iter() {
 +                        for single in wire.iter().flat_map(|wire| wire.iter()) {
                              let single = datagram::Batch::from(single.to_owned());
                              if let Err(e) = socket.send(&single) {
-                                 qwarn!("failed to resend datagram without GSO: {e}");
-@@ -1518,6 +1554,81 @@ pub extern "C" fn neqo_http3conn_process_output_and_send(
+                                 warn!("failed to resend datagram without GSO: {e}");
+@@ -1538,6 +1573,81 @@ pub extern "C" fn neqo_http3conn_process_output_and_send(
      }
  }
  
@@ -2526,7 +2549,7 @@ index 1a83cf7735..d0da650595 100644
 +    }
 +    // After the socket is borrowed: borrowing forbids fragmenting.
 +    if let Err(e) = socks5::allow_fragmenting(socket, relay.is_ipv4()) {
-+        qwarn!("the socket to the SOCKS5 relay keeps don't-fragment: {e}");
++        warn!("the socket to the SOCKS5 relay keeps don't-fragment: {e}");
 +    }
 +    let Some(socks5) = conn.socks5.as_mut() else {
 +        return NS_ERROR_UNEXPECTED;
@@ -2812,7 +2835,7 @@ index 0000000000..74f3093940
 +    SocketAddr::new(addr.ip().to_canonical(), addr.port())
 +}
 diff --git a/netwerk/socket/nsSOCKSIOLayer.cpp b/netwerk/socket/nsSOCKSIOLayer.cpp
-index de33c4c1c0..6d210f963c 100644
+index 267043d9b3..493fffb152 100644
 --- a/netwerk/socket/nsSOCKSIOLayer.cpp
 +++ b/netwerk/socket/nsSOCKSIOLayer.cpp
 @@ -6,6 +6,7 @@
@@ -2822,8 +2845,8 @@ index de33c4c1c0..6d210f963c 100644
 +#include "mozilla/Maybe.h"
  #include "mozilla/net/DNS.h"
  #include "nsCRT.h"
- #include "nsICancelable.h"
-@@ -79,6 +80,7 @@ class nsSOCKSSocketInfo : public nsIDNSListener {
+ #include "nsDNSService2.h"
+@@ -81,6 +82,7 @@ class nsSOCKSSocketInfo : public nsIDNSListener {
    void GetExternalProxyAddr(NetAddr& aExternalProxyAddr);
    void GetDestinationAddr(NetAddr& aDestinationAddr);
    void SetDestinationAddr(const NetAddr& aDestinationAddr);
@@ -2831,7 +2854,7 @@ index de33c4c1c0..6d210f963c 100644
  
   private:
    virtual ~nsSOCKSSocketInfo() {
-@@ -210,6 +212,13 @@ class nsSOCKSSocketInfo : public nsIDNSListener {
+@@ -216,6 +218,13 @@ class nsSOCKSSocketInfo : public nsIDNSListener {
    NetAddr mDestinationAddr;
    PRIntervalTime mTimeout{PR_INTERVAL_NO_TIMEOUT};
    nsCString mProxyUsername;  // Cache, from mProxy
@@ -2845,7 +2868,7 @@ index de33c4c1c0..6d210f963c 100644
  };
  
  nsSOCKSSocketInfo::nsSOCKSSocketInfo() {
-@@ -1017,6 +1026,7 @@ PRStatus nsSOCKSSocketInfo::DoHandshake(PRFileDesc* fd, int16_t oflags) {
+@@ -1047,6 +1056,7 @@ PRStatus nsSOCKSSocketInfo::DoHandshake(PRFileDesc* fd, int16_t oflags) {
  
    switch (mState) {
      case SOCKS_INITIAL:
@@ -2853,7 +2876,7 @@ index de33c4c1c0..6d210f963c 100644
        if (IsLocalProxy()) {
          mState = SOCKS_DNS_COMPLETE;
          mLookupStatus = NS_OK;
-@@ -1042,11 +1052,13 @@ PRStatus nsSOCKSSocketInfo::DoHandshake(PRFileDesc* fd, int16_t oflags) {
+@@ -1072,11 +1082,13 @@ PRStatus nsSOCKSSocketInfo::DoHandshake(PRFileDesc* fd, int16_t oflags) {
  
      case SOCKS5_WRITE_AUTH_REQUEST:
        if (WriteToSocket(fd) != PR_SUCCESS) return PR_FAILURE;
@@ -2867,7 +2890,7 @@ index de33c4c1c0..6d210f963c 100644
        return ReadV5AuthResponse();
      case SOCKS5_WRITE_USERNAME_REQUEST:
        if (WriteToSocket(fd) != PR_SUCCESS) return PR_FAILURE;
-@@ -1058,6 +1070,7 @@ PRStatus nsSOCKSSocketInfo::DoHandshake(PRFileDesc* fd, int16_t oflags) {
+@@ -1088,6 +1100,7 @@ PRStatus nsSOCKSSocketInfo::DoHandshake(PRFileDesc* fd, int16_t oflags) {
        return ReadV5UsernameResponse();
      case SOCKS5_WRITE_CONNECT_REQUEST:
        if (WriteToSocket(fd) != PR_SUCCESS) return PR_FAILURE;
@@ -2875,7 +2898,7 @@ index de33c4c1c0..6d210f963c 100644
  
        // The SOCKS 5 response to the connection request is variable
        // length. First, we'll read enough to tell how long the response
-@@ -1087,6 +1100,21 @@ PRStatus nsSOCKSSocketInfo::DoHandshake(PRFileDesc* fd, int16_t oflags) {
+@@ -1117,6 +1130,21 @@ PRStatus nsSOCKSSocketInfo::DoHandshake(PRFileDesc* fd, int16_t oflags) {
    return PR_FAILURE;
  }
  
@@ -2897,7 +2920,7 @@ index de33c4c1c0..6d210f963c 100644
  int16_t nsSOCKSSocketInfo::GetPollFlags() const {
    switch (mState) {
      case SOCKS_DNS_IN_PROGRESS:
-@@ -1456,6 +1484,12 @@ nsresult nsSOCKSIOLayerAddToSocket(int32_t family, const char* host,
+@@ -1491,6 +1519,12 @@ nsresult nsSOCKSIOLayerAddToSocket(int32_t family, const char* host,
    return NS_OK;
  }
  
