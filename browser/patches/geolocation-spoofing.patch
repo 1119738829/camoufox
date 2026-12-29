@@ -1,5 +1,5 @@
 diff --git a/dom/geolocation/Geolocation.cpp b/dom/geolocation/Geolocation.cpp
-index 328b7f4406..eed4f20749 100644
+index bdcf228b42..b7560f8493 100644
 --- a/dom/geolocation/Geolocation.cpp
 +++ b/dom/geolocation/Geolocation.cpp
 @@ -37,6 +37,7 @@
@@ -10,7 +10,7 @@ index 328b7f4406..eed4f20749 100644
  
  class nsIPrincipal;
  
-@@ -1147,6 +1148,12 @@ void Geolocation::NotifyAllowedRequest(nsGeolocationRequest* aRequest) {
+@@ -1165,6 +1166,12 @@ void Geolocation::NotifyAllowedRequest(nsGeolocationRequest* aRequest) {
  /* static */ bool Geolocation::RegisterRequestWithPrompt(
      nsGeolocationRequest* request) {
    nsIEventTarget* target = GetMainThreadSerialEventTarget();
@@ -70,21 +70,57 @@ index 5e24bfceed..b07c76fd6e 100644
  }
  
 diff --git a/dom/geolocation/moz.build b/dom/geolocation/moz.build
-index 170552ab61..b5f1efa0a8 100644
+index ddb70f988e..66fa710ed0 100644
 --- a/dom/geolocation/moz.build
 +++ b/dom/geolocation/moz.build
-@@ -73,3 +73,6 @@ BROWSER_CHROME_MANIFESTS += ["test/browser/browser.toml"]
- MOCHITEST_CHROME_MANIFESTS += ["test/chrome/chrome.toml"]
- MOCHITEST_MANIFESTS += ["test/mochitest/mochitest.toml"]
- XPCSHELL_TESTS_MANIFESTS += ["test/unit/xpcshell.toml"]
+@@ -77,3 +77,6 @@ XPCSHELL_TESTS_MANIFESTS += ["test/unit/xpcshell.toml"]
+ SOURCE_HEADERS += [
+     "MLSFallback.h",
+ ]
 +
 +# Camoucat: include path for MaskConfig.hpp
 +LOCAL_INCLUDES += ["/camoucfg"]
+diff --git a/dom/system/NetworkGeolocationCache.sys.mjs b/dom/system/NetworkGeolocationCache.sys.mjs
+index 0ae81a2e54..4416c9df14 100644
+--- a/dom/system/NetworkGeolocationCache.sys.mjs
++++ b/dom/system/NetworkGeolocationCache.sys.mjs
+@@ -7,10 +7,6 @@ import { NetworkGeoPositionObject } from "moz-src:///dom/system/NetworkGeoPositi
+ 
+ const lazy = {};
+ 
+-ChromeUtils.defineESModuleGetters(lazy, {
+-  JSONFile: "resource://gre/modules/JSONFile.sys.mjs",
+-});
+-
+ // A cached location is only valid on the network it was obtained from, so the
+ // cache drops itself when the network link changes and the public IP (or set of
+ // visible access points) may differ. See nsINetworkLinkService.
+@@ -172,16 +168,10 @@ class CachedResponse {
+   constructor() {
+     Services.obs.addObserver(this, NETWORK_LINK_TOPIC);
+     Services.obs.addObserver(this, NETWORK_ID_TOPIC);
+-    try {
+-      this.#file = new lazy.JSONFile({
+-        path: PathUtils.join(PathUtils.profileDir, CACHE_FILE),
+-        dataPostProcessor: data =>
+-          isValidPersistedData(data) ? data : { version: CACHE_FILE_VERSION },
+-      });
+-    } catch (err) {
+-      lazy.log.warn("The request cache will not be persisted", err);
+-      this.#fileChecked = true;
+-    }
++    // Camoucat: kept in memory only. A location is the configured one, or that
++    // of the proxy's exit. The network ID does not change with either, so a
++    // file would answer the next launch of the profile with the last one's.
++    this.#fileChecked = true;
+     this.loaded = this.#load();
+   }
+ 
 diff --git a/dom/system/NetworkGeolocationProvider.sys.mjs b/dom/system/NetworkGeolocationProvider.sys.mjs
-index 2dc54dc968..5bf84686ce 100644
+index d7948e887d..2847b92a90 100644
 --- a/dom/system/NetworkGeolocationProvider.sys.mjs
 +++ b/dom/system/NetworkGeolocationProvider.sys.mjs
-@@ -483,28 +483,63 @@ NetworkGeolocationProvider.prototype = {
+@@ -322,28 +322,63 @@ NetworkGeolocationProvider.prototype = {
      // From here on, do a network geolocation request //
      let url = Services.urlFormatter.formatURLPref("geo.provider.network.url");
  
