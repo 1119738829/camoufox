@@ -1,0 +1,15 @@
+diff --git a/docshell/base/BrowsingContext.cpp b/docshell/base/BrowsingContext.cpp
+index abea03dd37..60c09d4bcb 100644
+--- a/docshell/base/BrowsingContext.cpp
++++ b/docshell/base/BrowsingContext.cpp
+@@ -418,6 +418,10 @@ BrowsingContext::FieldValues BrowsingContext::ComputeInitialFields(
+     fields.Get<IDX_HadOriginalOpener>() = true;
+     fields.Get<IDX_MessageManagerGroup>() =
+         aOpener->Top()->GetMessageManagerGroup();
++    // Camoucat: only the parent process may set the override, so a page would
++    // read the browser's own language in a popup until Juggler hears of it.
++    fields.Get<IDX_LanguageOverrideInternal>() =
++        aOpener->Top()->GetLanguageOverride();
+ 
+     if (aType == Type::Chrome && !aParentWindow) {
+       // See SetOpener for why we do this inheritance.
