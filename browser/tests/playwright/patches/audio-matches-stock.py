@@ -191,7 +191,7 @@ def main() -> int:
     seen = {}
     with Camoucat(from_options=released_library_options()) as browser:
         seen["default context"] = render(browser.new_context())
-        seen["NewContext claiming Windows"] = render(NewContext(browser, os="windows"))
+        seen["NewContext claiming Windows"] = render(NewContext(browser, os="windows", i_know_what_im_doing=True))
         old = browser.new_context()
         old.add_init_script(OLD_SETTER)
         seen["context calling setAudioFingerprintSeed"] = render(old)

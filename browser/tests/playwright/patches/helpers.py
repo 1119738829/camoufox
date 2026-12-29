@@ -30,6 +30,7 @@ async def launch_camoucat(os: str = "macos", headless: bool = True):
         headless=headless,
         os=os,
         executable_path=str(resolve_binary()),
+        i_know_what_im_doing=True,
     ) as browser:
         context = await browser.new_context(**fp["context_options"])
         await context.add_init_script(fp["init_script"])
@@ -74,8 +75,10 @@ def resolve_binary() -> Path:
 
 
 def launch_kwargs(**overrides: Any) -> Dict[str, Any]:
-    """Camoucat() kwargs for a guard: headless, on the binary under test."""
-    return {"headless": True, "executable_path": str(resolve_binary()), **overrides}
+    """Camoucat() kwargs for a guard: headless, on the binary under test.
+
+    i_know_what_im_doing: guards pose as other systems on purpose, which the launcher refuses otherwise."""
+    return {"headless": True, "executable_path": str(resolve_binary()), "i_know_what_im_doing": True, **overrides}
 
 
 def _forbid_installed_release() -> None:
