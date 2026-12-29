@@ -126,7 +126,8 @@ async def run_tests(
                 profile = {"name": entry["name"], "os": entry["os"], "mode": "per-context",
                            "proxy_geo": entry.get("proxy_geo", {})}
                 try:
-                    context = await AsyncNewContext(browser, os=entry["os"], proxy=entry["proxy"])
+                    context = await AsyncNewContext(browser, os=entry["os"], proxy=entry["proxy"],
+                                                    i_know_what_im_doing=True)
                     open_contexts.append({"context": context, "profile": profile})
                 except Exception as e:
                     pr = {"profile": profile, "results": None, "grade": "F",

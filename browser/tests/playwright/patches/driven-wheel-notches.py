@@ -71,7 +71,8 @@ def notched(n, line_px):
 def probe(binary, os, turns):
     from camoucat.sync_api import Camoucat
 
-    with Camoucat(executable_path=str(binary), headless=False, os=os, window=(1280, 900)) as browser:
+    with Camoucat(executable_path=str(binary), headless=False, os=os, window=(1280, 900),
+                  i_know_what_im_doing=True) as browser:
         page = browser.new_page()
         page.set_content(PAGE)
         page.mouse.move(190, 140)
