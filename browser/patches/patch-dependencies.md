@@ -112,6 +112,10 @@ nothing writes a fallback copy under context 0.
   every move until the ack deadline.
 - `drag-source-events.patch` extends the drag branch that
   `playwright/0-playwright.patch` adds to `nsContentUtils::SynthesizeMouseEvent`.
+- `juggler-hidden-containers.patch` adds `ContextualIdentityService.hide()`,
+  which `additions/juggler/TargetRegistry.js` calls on each context's container.
+- `popup-language-override.patch` gives a popup its opener's language, which
+  Juggler sets on the pages it opens (`PageTarget.updateLanguageOverride`).
 - `isolated-world-global-order.patch` stands alone. It recognises Juggler as
   the scripted caller (its `resource://gre/modules/juggler/` modules, and the
   sandboxes those modules create, whose location names them) and leaves the
