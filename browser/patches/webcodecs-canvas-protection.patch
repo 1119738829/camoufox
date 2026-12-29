@@ -1,5 +1,5 @@
 diff --git a/dom/canvas/ImageBitmap.cpp b/dom/canvas/ImageBitmap.cpp
-index 9d1ff056b9..eb021aa70e 100644
+index 9bd2c25631..67df9257d8 100644
 --- a/dom/canvas/ImageBitmap.cpp
 +++ b/dom/canvas/ImageBitmap.cpp
 @@ -32,8 +32,10 @@
@@ -13,7 +13,7 @@ index 9d1ff056b9..eb021aa70e 100644
  #include "nsISerialEventTarget.h"
  #include "nsLayoutUtils.h"
  #include "nsNetUtil.h"
-@@ -657,14 +659,16 @@ static already_AddRefed<SourceSurface> GetSurfaceFromElement(
+@@ -670,14 +672,16 @@ static already_AddRefed<SourceSurface> GetSurfaceFromElement(
  
  ImageBitmap::ImageBitmap(nsIGlobalObject* aGlobal, layers::Image* aData,
                           bool aAllocatedImageData, bool aWriteOnly,
@@ -32,7 +32,7 @@ index 9d1ff056b9..eb021aa70e 100644
    MOZ_ASSERT(aData, "aData is null in ImageBitmap constructor.");
  
    StaticMutexAutoLock lock(sShutdownMutex);
-@@ -976,6 +980,7 @@ UniquePtr<ImageBitmapCloneData> ImageBitmap::ToCloneData() const {
+@@ -1008,6 +1012,7 @@ UniquePtr<ImageBitmapCloneData> ImageBitmap::ToCloneData() const {
    result->mAlphaType = mAlphaType;
    result->mSurface = std::move(dataSurface);
    result->mWriteOnly = mWriteOnly;
@@ -40,7 +40,7 @@ index 9d1ff056b9..eb021aa70e 100644
    return result;
  }
  
-@@ -993,8 +998,9 @@ already_AddRefed<ImageBitmap> ImageBitmap::CreateFromCloneData(
+@@ -1025,8 +1030,9 @@ already_AddRefed<ImageBitmap> ImageBitmap::CreateFromCloneData(
      nsIGlobalObject* aGlobal, ImageBitmapCloneData* aData) {
    RefPtr<layers::Image> data = CreateImageFromSurface(aData->mSurface);
  
@@ -52,7 +52,7 @@ index 9d1ff056b9..eb021aa70e 100644
  
    ErrorResult rv;
    ret->SetPictureRect(aData->mPictureRect, rv);
-@@ -1022,7 +1028,14 @@ already_AddRefed<ImageBitmap> ImageBitmap::CreateFromOffscreenCanvas(
+@@ -1054,7 +1060,14 @@ already_AddRefed<ImageBitmap> ImageBitmap::CreateFromOffscreenCanvas(
  
    RefPtr<layers::Image> data = CreateImageFromSurface(surface);
  
@@ -68,7 +68,7 @@ index 9d1ff056b9..eb021aa70e 100644
  
    return ret.forget();
  }
-@@ -1032,7 +1045,8 @@ already_AddRefed<ImageBitmap> ImageBitmap::CreateImageBitmapInternal(
+@@ -1064,7 +1077,8 @@ already_AddRefed<ImageBitmap> ImageBitmap::CreateImageBitmapInternal(
      nsIGlobalObject* aGlobal, gfx::SourceSurface* aSurface,
      const Maybe<IntRect>& aCropRect, const ImageBitmapOptions& aOptions,
      const bool aWriteOnly, const bool aAllocatedImageData, const bool aMustCopy,
@@ -78,7 +78,7 @@ index 9d1ff056b9..eb021aa70e 100644
    bool needToReportMemoryAllocation = aAllocatedImageData;
    const IntSize srcSize = aSurface->GetSize();
    IntRect cropRect =
-@@ -1140,8 +1154,9 @@ already_AddRefed<ImageBitmap> ImageBitmap::CreateImageBitmapInternal(
+@@ -1172,8 +1186,9 @@ already_AddRefed<ImageBitmap> ImageBitmap::CreateImageBitmapInternal(
  
    // Create an Image from the SourceSurface.
    RefPtr<layers::Image> data = CreateImageFromSurface(surface);
@@ -90,7 +90,7 @@ index 9d1ff056b9..eb021aa70e 100644
  
    // Set the picture rectangle.
    ret->SetPictureRect(cropRect, aRv);
-@@ -1294,9 +1309,13 @@ already_AddRefed<ImageBitmap> ImageBitmap::CreateInternal(
+@@ -1326,9 +1341,13 @@ already_AddRefed<ImageBitmap> ImageBitmap::CreateInternal(
      mustCopy = true;
    }
  
@@ -105,7 +105,7 @@ index 9d1ff056b9..eb021aa70e 100644
  }
  
  /* static */
-@@ -1345,9 +1364,14 @@ already_AddRefed<ImageBitmap> ImageBitmap::CreateInternal(
+@@ -1377,9 +1396,14 @@ already_AddRefed<ImageBitmap> ImageBitmap::CreateInternal(
         aOffscreenCanvas.GetContextType() == CanvasContextType::WebGL2 ||
         aOffscreenCanvas.GetContextType() == CanvasContextType::WebGPU);
  
@@ -121,7 +121,7 @@ index 9d1ff056b9..eb021aa70e 100644
  }
  
  /* static */
-@@ -1456,9 +1480,13 @@ already_AddRefed<ImageBitmap> ImageBitmap::CreateInternal(
+@@ -1488,9 +1512,13 @@ already_AddRefed<ImageBitmap> ImageBitmap::CreateInternal(
  
    bool needToReportMemoryAllocation = false;
  
@@ -136,7 +136,7 @@ index 9d1ff056b9..eb021aa70e 100644
  }
  
  /* static */
-@@ -1526,7 +1554,8 @@ already_AddRefed<ImageBitmap> ImageBitmap::CreateInternal(
+@@ -1558,7 +1586,8 @@ already_AddRefed<ImageBitmap> ImageBitmap::CreateInternal(
  
    return CreateImageBitmapInternal(
        aGlobal, surface, Some(cropRect), aOptions, aImageBitmap.mWriteOnly,
@@ -146,7 +146,7 @@ index 9d1ff056b9..eb021aa70e 100644
  }
  
  /* static */
-@@ -1568,7 +1597,8 @@ already_AddRefed<ImageBitmap> ImageBitmap::CreateInternal(
+@@ -1600,7 +1629,8 @@ already_AddRefed<ImageBitmap> ImageBitmap::CreateInternal(
  
    return CreateImageBitmapInternal(aGlobal, surface, aCropRect, aOptions,
                                     writeOnly, needToReportMemoryAllocation,
@@ -156,7 +156,7 @@ index 9d1ff056b9..eb021aa70e 100644
  }
  
  class FulfillImageBitmapPromise {
-@@ -1893,10 +1923,13 @@ JSObject* ImageBitmap::ReadStructuredClone(
+@@ -1925,10 +1955,13 @@ JSObject* ImageBitmap::ReadStructuredClone(
    uint32_t picRectHeight_;
    uint32_t alphaType_;
    uint32_t writeOnly;
@@ -171,7 +171,7 @@ index 9d1ff056b9..eb021aa70e 100644
      return nullptr;
    }
  
-@@ -1923,8 +1956,9 @@ JSObject* ImageBitmap::ReadStructuredClone(
+@@ -1955,8 +1988,9 @@ JSObject* ImageBitmap::ReadStructuredClone(
      }
  #endif
      RefPtr<layers::Image> img = CreateImageFromSurface(aClonedSurfaces[aIndex]);
@@ -183,7 +183,7 @@ index 9d1ff056b9..eb021aa70e 100644
  
      ErrorResult error;
      imageBitmap->SetPictureRect(
-@@ -1966,6 +2000,8 @@ void ImageBitmap::WriteStructuredClone(
+@@ -1998,6 +2032,8 @@ void ImageBitmap::WriteStructuredClone(
    const uint32_t picRectHeight =
        BitwiseCast<uint32_t>(aImageBitmap->mPictureRect.height);
    const uint32_t alphaType = BitwiseCast<uint32_t>(aImageBitmap->mAlphaType);
@@ -192,7 +192,7 @@ index 9d1ff056b9..eb021aa70e 100644
  
    // Indexing the cloned surfaces and send the index to the receiver.
    uint32_t index = aClonedSurfaces.Length();
-@@ -1973,8 +2009,9 @@ void ImageBitmap::WriteStructuredClone(
+@@ -2005,8 +2041,9 @@ void ImageBitmap::WriteStructuredClone(
    if (NS_WARN_IF(!JS_WriteUint32Pair(aWriter, SCTAG_DOM_IMAGEBITMAP, index)) ||
        NS_WARN_IF(!JS_WriteUint32Pair(aWriter, picRectX, picRectY)) ||
        NS_WARN_IF(!JS_WriteUint32Pair(aWriter, picRectWidth, picRectHeight)) ||
@@ -273,7 +273,7 @@ index 4246d59657..6c80ef685a 100644
  
  size_t BindingJSObjectMallocBytes(ImageBitmap* aBitmap);
 diff --git a/dom/media/webcodecs/VideoFrame.cpp b/dom/media/webcodecs/VideoFrame.cpp
-index dc56f6f521..e18d243766 100644
+index 08c4aa099c..40f9c7bc8f 100644
 --- a/dom/media/webcodecs/VideoFrame.cpp
 +++ b/dom/media/webcodecs/VideoFrame.cpp
 @@ -6,6 +6,7 @@
@@ -282,9 +282,9 @@ index dc56f6f521..e18d243766 100644
  
 +#include <cstring>
  #include <limits>
+ #include <memory>
  #include <utility>
- 
-@@ -22,6 +23,7 @@
+@@ -23,6 +24,7 @@
  #include "mozilla/dom/BufferSourceBinding.h"
  #include "mozilla/dom/CanvasUtils.h"
  #include "mozilla/dom/DOMRect.h"
@@ -416,7 +416,7 @@ index dc56f6f521..e18d243766 100644
  static Result<RefPtr<layers::Image>, MediaResult> CreateImageFromRawData(
      const gfx::IntSize& aSize, int32_t aStride, gfx::SurfaceFormat aFormat,
      const Span<uint8_t>& aBuffer) {
-@@ -1139,9 +1245,11 @@ static Result<Ok, nsCString> InitializeVisibleRectAndDisplaySize(
+@@ -1121,9 +1227,11 @@ static Result<Ok, nsCString> InitializeVisibleRectAndDisplaySize(
  
  // https://w3c.github.io/webcodecs/#videoframe-initialize-frame-with-resource-and-size
  static Result<already_AddRefed<VideoFrame>, nsCString>
@@ -431,33 +431,33 @@ index dc56f6f521..e18d243766 100644
    MOZ_ASSERT(aInit.mTimestamp.WasPassed());
  
    RefPtr<layers::Image> image(aImage);
-@@ -1183,7 +1291,7 @@ InitializeFrameWithResourceAndSize(nsIGlobalObject* aGlobal,
-   return MakeAndAddRef<VideoFrame>(
-       aGlobal, image, format ? Some(format->PixelFormat()) : Nothing(),
-       image->GetSize(), visibleRect.value(), displaySize.value(), duration,
--      aInit.mTimestamp.Value(), colorSpace);
-+      aInit.mTimestamp.Value(), colorSpace, aExtraction);
+@@ -1156,7 +1264,8 @@ InitializeFrameWithResourceAndSize(nsIGlobalObject* aGlobal,
+   }
+   return MakeAndAddRef<VideoFrame>(aGlobal, resource, visibleRect.value(),
+                                    displaySize.value(), duration,
+-                                   aInit.mTimestamp.Value(), colorSpace);
++                                   aInit.mTimestamp.Value(), colorSpace,
++                                   aExtraction);
  }
  
  // https://w3c.github.io/webcodecs/#videoframe-initialize-frame-from-other-frame
-@@ -1219,7 +1327,7 @@ InitializeFrameFromOtherFrame(nsIGlobalObject* aGlobal, VideoFrameData&& aData,
-   return MakeAndAddRef<VideoFrame>(
-       aGlobal, aData.mImage, format ? Some(format->PixelFormat()) : Nothing(),
-       aData.mImage->GetSize(), *visibleRect, *displaySize, duration, timestamp,
--      aData.mColorSpace);
-+      aData.mColorSpace, aData.mExtraction);
+@@ -1185,7 +1294,7 @@ InitializeFrameFromOtherFrame(nsIGlobalObject* aGlobal,
+ 
+   return MakeAndAddRef<VideoFrame>(aGlobal, resource, *visibleRect,
+                                    *displaySize, duration, timestamp,
+-                                   aData.mColorSpace);
++                                   aData.mColorSpace, aData.mExtraction);
  }
  
  static void CloneConfiguration(RootedDictionary<VideoFrameCopyToOptions>& aDest,
-@@ -1336,14 +1444,16 @@ VideoFrameData::VideoFrameData(layers::Image* aImage,
+@@ -1301,13 +1410,15 @@ VideoFrameData::VideoFrameData(const VideoFrame::Resource& aResource,
                                 gfx::IntRect aVisibleRect,
                                 gfx::IntSize aDisplaySize,
                                 Maybe<uint64_t> aDuration, int64_t aTimestamp,
 -                               const VideoColorSpaceInternal& aColorSpace)
 +                               const VideoColorSpaceInternal& aColorSpace,
 +                               CanvasUtils::ImageExtraction aExtraction)
-     : mImage(aImage),
-       mFormat(aFormat),
+     : mResource(aResource),
        mVisibleRect(aVisibleRect),
        mDisplaySize(aDisplaySize),
        mDuration(aDuration),
@@ -466,17 +466,34 @@ index dc56f6f521..e18d243766 100644
 +      mColorSpace(aColorSpace),
 +      mExtraction(aExtraction) {}
  
- VideoFrameSerializedData::VideoFrameSerializedData(const VideoFrameData& aData,
-                                                    gfx::IntSize aCodedSize)
-@@ -1359,14 +1469,16 @@ VideoFrame::VideoFrame(nsIGlobalObject* aParent,
-                        gfx::IntSize aCodedSize, gfx::IntRect aVisibleRect,
-                        gfx::IntSize aDisplaySize,
+ VideoFrameSerializedData::VideoFrameSerializedData(const VideoFrameData& aData)
+     : VideoFrameData(aData) {}
+@@ -1346,7 +1457,8 @@ Result<RefPtr<VideoFrame>, MediaResult> VideoFrame::CreateFromImage(
+     nsIGlobalObject* aParent, const RefPtr<layers::Image>& aImage,
+     const Maybe<VideoPixelFormat>& aFormat, gfx::IntRect aVisibleRect,
+     gfx::IntSize aDisplaySize, const Maybe<uint64_t>& aDuration,
+-    int64_t aTimestamp, const VideoColorSpaceInternal& aColorSpace) {
++    int64_t aTimestamp, const VideoColorSpaceInternal& aColorSpace,
++    CanvasUtils::ImageExtraction aExtraction) {
+   Resource resource = MOZ_TRY(ValidateImage(aImage, ToInternalFormat(aFormat)));
+   MOZ_TRY(ValidateVisibility(aVisibleRect, resource.mCodedSize)
+               .mapErr([](const nsCString& aError) {
+@@ -1357,19 +1469,22 @@ Result<RefPtr<VideoFrame>, MediaResult> VideoFrame::CreateFromImage(
+         MediaResult(NS_ERROR_INVALID_ARG, "The display size is invalid"_ns));
+   }
+   return MakeRefPtr<VideoFrame>(aParent, resource, aVisibleRect, aDisplaySize,
+-                                aDuration, aTimestamp, aColorSpace);
++                                aDuration, aTimestamp, aColorSpace,
++                                aExtraction);
+ }
+ 
+ VideoFrame::VideoFrame(nsIGlobalObject* aParent, const Resource& aResource,
+                        gfx::IntRect aVisibleRect, gfx::IntSize aDisplaySize,
                         const Maybe<uint64_t>& aDuration, int64_t aTimestamp,
 -                       const VideoColorSpaceInternal& aColorSpace)
 +                       const VideoColorSpaceInternal& aColorSpace,
 +                       CanvasUtils::ImageExtraction aExtraction)
      : mParent(aParent),
-       mCodedSize(aCodedSize),
        mVisibleRect(aVisibleRect),
        mDisplaySize(aDisplaySize),
        mDuration(aDuration),
@@ -485,19 +502,18 @@ index dc56f6f521..e18d243766 100644
 +      mColorSpace(aColorSpace),
 +      mExtraction(aExtraction) {
    MOZ_ASSERT(mParent);
-   LOG("VideoFrame {} ctor", fmt::ptr(this));
-   mResource.emplace(
-@@ -1387,7 +1499,8 @@ VideoFrame::VideoFrame(nsIGlobalObject* aParent,
-       mDisplaySize(aData.mDisplaySize),
-       mDuration(aData.mDuration),
-       mTimestamp(aData.mTimestamp),
--      mColorSpace(aData.mColorSpace) {
-+      mColorSpace(aData.mColorSpace),
-+      mExtraction(aData.mExtraction) {
-   MOZ_ASSERT(mParent);
-   LOG("VideoFrame {} ctor (from serialized data)", fmt::ptr(this));
-   mResource.emplace(Resource(
-@@ -1408,7 +1521,8 @@ VideoFrame::VideoFrame(const VideoFrame& aOther)
+   MOZ_ASSERT(ValidateVisibility(mVisibleRect, aResource.mCodedSize).isOk());
+   MOZ_ASSERT(!mDisplaySize.IsEmpty());
+@@ -1384,7 +1499,7 @@ VideoFrame::VideoFrame(nsIGlobalObject* aParent, const Resource& aResource,
+ VideoFrame::VideoFrame(nsIGlobalObject* aParent, const VideoFrameData& aData)
+     : VideoFrame(aParent, aData.mResource, aData.mVisibleRect,
+                  aData.mDisplaySize, aData.mDuration, aData.mTimestamp,
+-                 aData.mColorSpace) {}
++                 aData.mColorSpace, aData.mExtraction) {}
+ 
+ VideoFrame::VideoFrame(const VideoFrame& aOther)
+     : mParent(aOther.mParent),
+@@ -1393,7 +1508,8 @@ VideoFrame::VideoFrame(const VideoFrame& aOther)
        mDisplaySize(aOther.mDisplaySize),
        mDuration(aOther.mDuration),
        mTimestamp(aOther.mTimestamp),
@@ -507,7 +523,7 @@ index dc56f6f521..e18d243766 100644
    MOZ_ASSERT(mParent);
    LOG("VideoFrame {} copy ctor", fmt::ptr(this));
    StartAutoClose();
-@@ -1598,8 +1712,11 @@ already_AddRefed<VideoFrame> VideoFrame::Constructor(
+@@ -1583,8 +1699,11 @@ already_AddRefed<VideoFrame> VideoFrame::Constructor(
    }
  
    RefPtr<layers::Image> image = imageResult.unwrap();
@@ -521,10 +537,10 @@ index dc56f6f521..e18d243766 100644
    if (frameResult.isErr()) {
      aRv.ThrowTypeError(frameResult.unwrapErr());
      return nullptr;
-@@ -1705,7 +1822,12 @@ already_AddRefed<VideoFrame> VideoFrame::Constructor(
+@@ -1699,7 +1818,12 @@ already_AddRefed<VideoFrame> VideoFrame::Constructor(
+   }
  
-   RefPtr<layers::SourceSurfaceImage> image =
-       new layers::SourceSurfaceImage(surface.get());
+   RefPtr<layers::Image> image = imageResult.unwrap();
 -  auto r = InitializeFrameWithResourceAndSize(global, aInit, image.forget());
 +  RefPtr<nsIGlobalObject> relevantGlobal = aOffscreenCanvas.GetRelevantGlobal();
 +  CanvasUtils::ImageExtraction extraction = CanvasUtils::ImageExtractionResult(
@@ -535,9 +551,9 @@ index dc56f6f521..e18d243766 100644
    if (r.isErr()) {
      aRv.ThrowTypeError(r.unwrapErr());
      return nullptr;
-@@ -1747,7 +1869,8 @@ already_AddRefed<VideoFrame> VideoFrame::Constructor(
+@@ -1750,7 +1874,8 @@ already_AddRefed<VideoFrame> VideoFrame::Constructor(
    RefPtr<layers::SourceSurfaceImage> image =
-       new layers::SourceSurfaceImage(data->mSurface.get());
+       new layers::SourceSurfaceImage(dataSurface.get());
    // TODO: Take care of data->mAlphaType
 -  auto r = InitializeFrameWithResourceAndSize(global, aInit, image.forget());
 +  auto r = InitializeFrameWithResourceAndSize(global, aInit, image.forget(),
@@ -545,7 +561,7 @@ index dc56f6f521..e18d243766 100644
    if (r.isErr()) {
      aRv.ThrowTypeError(r.unwrapErr());
      return nullptr;
-@@ -1955,6 +2078,35 @@ already_AddRefed<Promise> VideoFrame::CopyTo(
+@@ -1956,6 +2081,40 @@ already_AddRefed<Promise> VideoFrame::CopyTo(
    }
    CombinedBufferLayout layout = r.unwrap();
  
@@ -572,16 +588,21 @@ index dc56f6f521..e18d243766 100644
 +    }
 +    RefPtr<layers::SourceSurfaceImage> protectedImage =
 +        new layers::SourceSurfaceImage(protectedResult.unwrap().get());
-+    readbackFrame = new VideoFrame(
-+        mParent.get(), protectedImage, mResource->TryPixelFormat(), mCodedSize,
-+        mVisibleRect, mDisplaySize, mDuration, mTimestamp, mColorSpace,
-+        CanvasUtils::ImageExtraction::Unrestricted);
++    auto frame = CreateFromImage(mParent.get(), protectedImage,
++                                 mResource->TryPixelFormat(), mVisibleRect,
++                                 mDisplaySize, mDuration, mTimestamp,
++                                 mColorSpace);
++    if (frame.isErr()) {
++      p->MaybeRejectWithTypeError(frame.unwrapErr().Message());
++      return p.forget();
++    }
++    readbackFrame = frame.unwrap();
 +  }
 +
    if (aOptions.mFormat.WasPassed() &&
        (aOptions.mFormat.Value() == VideoPixelFormat::RGBA ||
         aOptions.mFormat.Value() == VideoPixelFormat::RGBX ||
-@@ -1980,7 +2132,8 @@ already_AddRefed<Promise> VideoFrame::CopyTo(
+@@ -1981,7 +2140,8 @@ already_AddRefed<Promise> VideoFrame::CopyTo(
        options.mFormat.Reset();
  
        RefPtr<VideoFrame> rgbFrame =
@@ -591,7 +612,7 @@ index dc56f6f521..e18d243766 100644
        if (!rgbFrame) {
          p->MaybeRejectWithTypeError(
              "Failed to convert videoframe in the defined format");
-@@ -1992,6 +2145,10 @@ already_AddRefed<Promise> VideoFrame::CopyTo(
+@@ -1993,6 +2153,10 @@ already_AddRefed<Promise> VideoFrame::CopyTo(
  
    Sequence<PlaneLayout> planeLayouts;
    nsCString errorMessage;
@@ -602,7 +623,7 @@ index dc56f6f521..e18d243766 100644
    bool ok =
        ProcessTypedArraysFixed(aDestination, [&](const Span<uint8_t>& aData) {
          if (aData.size_bytes() < layout.mAllocationSize) {
-@@ -1999,7 +2156,7 @@ already_AddRefed<Promise> VideoFrame::CopyTo(
+@@ -2000,7 +2164,7 @@ already_AddRefed<Promise> VideoFrame::CopyTo(
            return false;
          }
  
@@ -611,7 +632,7 @@ index dc56f6f521..e18d243766 100644
          MOZ_ASSERT(layout.mComputedLayouts.Length() == planes.Length());
  
          // TODO: These jobs can be run in a thread pool (bug 1780656) to unblock
-@@ -2019,17 +2176,17 @@ already_AddRefed<Promise> VideoFrame::CopyTo(
+@@ -2020,17 +2184,17 @@ already_AddRefed<Promise> VideoFrame::CopyTo(
            // Copy pixels of `size` starting from `origin` on planes[i] to
            // `aDestination`.
            gfx::IntPoint origin(
@@ -633,26 +654,26 @@ index dc56f6f521..e18d243766 100644
              return false;
            }
          }
-@@ -2186,7 +2343,7 @@ already_AddRefed<VideoFrame> VideoFrame::FromTransferred(
+@@ -2185,7 +2349,7 @@ already_AddRefed<VideoFrame> VideoFrame::FromTransferred(
+ 
  VideoFrameData VideoFrame::GetVideoFrameData() const {
-   return VideoFrameData(mResource->mImage.get(), mResource->TryPixelFormat(),
-                         mVisibleRect, mDisplaySize, mDuration, mTimestamp,
--                        mColorSpace);
-+                        mColorSpace, mExtraction);
+   return VideoFrameData(*mResource, mVisibleRect, mDisplaySize, mDuration,
+-                        mTimestamp, mColorSpace);
++                        mTimestamp, mColorSpace, mExtraction);
  }
  
  already_AddRefed<VideoFrame> VideoFrame::ConvertToRGBFrame(
-@@ -2213,7 +2370,7 @@ already_AddRefed<VideoFrame> VideoFrame::ConvertToRGBFrame(
-   return MakeAndAddRef<VideoFrame>(
-       mParent.get(), img, Some(aFormat), mVisibleRect.Size(),
+@@ -2212,7 +2376,7 @@ already_AddRefed<VideoFrame> VideoFrame::ConvertToRGBFrame(
+   auto frame = VideoFrame::CreateFromImage(
+       mParent.get(), img, Some(aFormat),
        gfx::IntRect{{0, 0}, mVisibleRect.Size()}, mDisplaySize, mDuration,
 -      mTimestamp, ConvertToColorSpace(aColorSpace));
 +      mTimestamp, ConvertToColorSpace(aColorSpace), mExtraction);
- }
- 
- void VideoFrame::StartAutoClose() {
+   if (frame.isErr()) {
+     LOGE("VideoFrame {}, failed to validate converted image: {}",
+          fmt::ptr(this), frame.inspectErr().Description().get());
 diff --git a/dom/media/webcodecs/VideoFrame.h b/dom/media/webcodecs/VideoFrame.h
-index 8ee37c599f..7ee99cc52b 100644
+index 63c75652cd..be7c8ea17c 100644
 --- a/dom/media/webcodecs/VideoFrame.h
 +++ b/dom/media/webcodecs/VideoFrame.h
 @@ -12,6 +12,7 @@
@@ -663,39 +684,26 @@ index 8ee37c599f..7ee99cc52b 100644
  #include "mozilla/dom/TypedArray.h"
  #include "mozilla/dom/VideoColorSpaceBinding.h"
  #include "mozilla/dom/WebCodecsUtils.h"
-@@ -64,7 +65,9 @@ struct VideoFrameData {
-   VideoFrameData(layers::Image* aImage, const Maybe<VideoPixelFormat>& aFormat,
-                  gfx::IntRect aVisibleRect, gfx::IntSize aDisplaySize,
-                  Maybe<uint64_t> aDuration, int64_t aTimestamp,
--                 const VideoColorSpaceInternal& aColorSpace);
-+                 const VideoColorSpaceInternal& aColorSpace,
-+                 CanvasUtils::ImageExtraction aExtraction =
-+                     CanvasUtils::ImageExtraction::Unrestricted);
-   VideoFrameData(const VideoFrameData& aData) = default;
+@@ -82,12 +83,16 @@ class VideoFrame final : public nsISupports,
+       nsIGlobalObject* aParent, const RefPtr<layers::Image>& aImage,
+       const Maybe<VideoPixelFormat>& aFormat, gfx::IntRect aVisibleRect,
+       gfx::IntSize aDisplaySize, const Maybe<uint64_t>& aDuration,
+-      int64_t aTimestamp, const VideoColorSpaceInternal& aColorSpace);
++      int64_t aTimestamp, const VideoColorSpaceInternal& aColorSpace,
++      CanvasUtils::ImageExtraction aExtraction =
++          CanvasUtils::ImageExtraction::Unrestricted);
  
-   const RefPtr<layers::Image> mImage;
-@@ -74,6 +77,9 @@ struct VideoFrameData {
-   const Maybe<uint64_t> mDuration;
-   const int64_t mTimestamp;
-   const VideoColorSpaceInternal mColorSpace;
-+  // The canvas extraction decision made at construction, carried through
-+  // clone and transfer so copyTo protects readback without touching pixels.
-+  const CanvasUtils::ImageExtraction mExtraction;
- };
- 
- struct VideoFrameSerializedData : VideoFrameData {
-@@ -95,7 +101,9 @@ class VideoFrame final : public nsISupports,
-              const Maybe<VideoPixelFormat>& aFormat, gfx::IntSize aCodedSize,
+   VideoFrame(nsIGlobalObject* aParent, const Resource& aResource,
               gfx::IntRect aVisibleRect, gfx::IntSize aDisplaySize,
               const Maybe<uint64_t>& aDuration, int64_t aTimestamp,
 -             const VideoColorSpaceInternal& aColorSpace);
 +             const VideoColorSpaceInternal& aColorSpace,
 +             CanvasUtils::ImageExtraction aExtraction =
 +                 CanvasUtils::ImageExtraction::Unrestricted);
-   VideoFrame(nsIGlobalObject* aParent, const VideoFrameSerializedData& aData);
+   VideoFrame(nsIGlobalObject* aParent, const VideoFrameData& aData);
    VideoFrame(const VideoFrame& aOther);
  
-@@ -195,6 +203,11 @@ class VideoFrame final : public nsISupports,
+@@ -189,6 +194,11 @@ class VideoFrame final : public nsISupports,
    const gfx::IntRect& NativeVisibleRect() const { return mVisibleRect; }
    already_AddRefed<layers::Image> GetImage() const;
  
@@ -707,7 +715,7 @@ index 8ee37c599f..7ee99cc52b 100644
    // Track a WebGPU ExternalTexture as being imported from this video frame.
    // This ensures it will be correctly expired when the video frame is closed.
    void TrackWebGPUExternalTexture(
-@@ -273,6 +286,9 @@ class VideoFrame final : public nsISupports,
+@@ -271,6 +281,9 @@ class VideoFrame final : public nsISupports,
    Maybe<uint64_t> mDuration;
    int64_t mTimestamp;
    VideoColorSpaceInternal mColorSpace;
@@ -717,3 +725,24 @@ index 8ee37c599f..7ee99cc52b 100644
  
    // The following are used to help monitoring mResource release.
    RefPtr<media::ShutdownWatcher> mShutdownWatcher = nullptr;
+@@ -289,6 +302,9 @@ struct VideoFrameData {
+   const Maybe<uint64_t> mDuration;
+   const int64_t mTimestamp;
+   const VideoColorSpaceInternal mColorSpace;
++  // The canvas extraction decision made at construction, carried through
++  // clone and transfer so copyTo protects readback without touching pixels.
++  const CanvasUtils::ImageExtraction mExtraction;
+ 
+  private:
+   // Only a VideoFrame can create one, so mVisibleRect was validated against
+@@ -297,7 +313,9 @@ struct VideoFrameData {
+   VideoFrameData(const VideoFrame::Resource& aResource,
+                  gfx::IntRect aVisibleRect, gfx::IntSize aDisplaySize,
+                  Maybe<uint64_t> aDuration, int64_t aTimestamp,
+-                 const VideoColorSpaceInternal& aColorSpace);
++                 const VideoColorSpaceInternal& aColorSpace,
++                 CanvasUtils::ImageExtraction aExtraction =
++                     CanvasUtils::ImageExtraction::Unrestricted);
+ };
+ 
+ struct VideoFrameSerializedData : VideoFrameData {
