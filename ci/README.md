@@ -237,9 +237,9 @@ keeps the two apart.
 
 The entries cover keyboard input Camoucat presses as a real keyboard would,
 client certificates the browser must present during the TLS handshake,
-HTTPS-First through upstream's GET-only test proxy, the popup blocker Camoucat
-keeps on, and scrollbars Camoucat does not hide in headless mode. CI is the
-authority on what fails; a local run is a hypothesis.
+HTTPS-First through upstream's GET-only test proxy, and the popup blocker
+Camoucat keeps on. CI is the authority on what fails; a local run is a
+hypothesis.
 
 ## Camoucat's own suite
 
