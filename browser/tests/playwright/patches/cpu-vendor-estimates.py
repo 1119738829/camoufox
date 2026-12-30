@@ -27,12 +27,13 @@ drawn devicePixelRatio.
 Provenance of EXPECTED: stock Firefox 159.0, headless, a fresh profile, this
 same probe page.
   intel: Core i9-11900H, Windows 11 26200.
-  amd:   Ryzen 7 9850X3D, Ubuntu 26.04.
+  amd:   Ryzen 7 9850X3D, Ubuntu 26.04; the same on Firefox 162.0.2.
 source-over, multiply, screen and soft-light use no estimate and agree on
 both; the other six differ. Opus: the same hashes on an i7-12700H (Ubuntu)
 and a Ryzen Threadripper 7970X (Firefox 158, Ubuntu). ARM64: the cpu-probe
-results recorded on an Apple M4 and a Ryzen 9850X3D in the same Debian
-container, and an i7-12700H on Ubuntu (browser/tests/cpu-probe/README.md).
+results of Firefox 162.0.2 on a Ryzen 9850X3D and an emulated ARM64 machine,
+both on Debian trixie, and of 159.0 on an i7-12700H on Ubuntu
+(browser/tests/cpu-probe/README.md).
 
 What PASS means: each launch matches its CPU in every value. Without the
 patch a launch naming another CPU gives the host's values and fails. The host
@@ -93,7 +94,7 @@ PROBE = """() => {
 
 PAGE = "https://cpu-vendor-estimates.test/"
 CPU_PROBE = Path(__file__).resolve().parents[2] / "cpu-probe"
-STOCK_X86, STOCK_ARM64 = "linux-x86_64-docker-ryzen-9850x3d", "linux-arm64-docker-apple-m4"
+STOCK_X86, STOCK_ARM64 = "linux-x86_64-docker-ryzen-9850x3d-ff162", "linux-arm64-qemu-ff162"
 STOCK = {"intel": "linux-x86_64-i7-12700h", "amd": STOCK_X86, "arm": STOCK_ARM64}
 
 OPUS_PROBE = """async () => {

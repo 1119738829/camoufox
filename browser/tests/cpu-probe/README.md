@@ -19,12 +19,12 @@ The two webfonts come from Firefox's `layout/reftests/fonts`:
 and `VotoSerifGX.latin1.ttf` (SIL Open Font License 1.1). Each carries its
 license in its `name` table.
 
-`Dockerfile` (`--build-arg FFARCH=linux-x86_64` or `linux-aarch64`) runs the
-same Firefox 159.0 on Linux for another architecture, with the same fonts, so
-an ARM64 host's Linux values can be compared with x86-64's. WebGL is
+`Dockerfile` (`--build-arg FFARCH=linux-x86_64` or `linux-aarch64`, and
+`FFVERSION`) runs the same Firefox on Linux for another architecture, with the
+same fonts, so an ARM64 host's Linux values can be compared with x86-64's. WebGL is
 unavailable in it.
 
-## Results, stock Firefox 159.0 (`results/`)
+## Results, stock Firefox 159.0 unless named (`results/`)
 
 | File | CPU | OS |
 | --- | --- | --- |
@@ -35,6 +35,11 @@ unavailable in it.
 | `linux-x86_64-docker-ryzen-9850x3d` | AMD Ryzen 7 9850X3D | Debian trixie container |
 | `linux-arm64-docker-apple-m4` | Apple M4 | Debian trixie container (arm64) |
 | `macos-arm64-apple-m4` | Apple M4 | macOS 27.0 |
+| `linux-x86_64-docker-ryzen-9850x3d-ff162` | AMD Ryzen 7 9850X3D | Debian trixie container, Firefox 162.0.2 |
+| `linux-arm64-qemu-ff162` | ARM64 emulated by QEMU (`-cpu max`) | Debian trixie virtual machine (arm64), Firefox 162.0.2 |
+
+The emulated machine is as good as a real one here: Firefox 159.0 in it gives
+every value of `linux-arm64-docker-apple-m4` but hardwareConcurrency.
 
 What they show:
 
@@ -48,8 +53,14 @@ What they show:
   Layout, DOMMatrix, Math and text measurement agree. `cpu-vendor-estimates.patch`
   computes all of it on x86-64 when `general.cpu_identity` is 3, and the x86
   values on ARM64 when it is 1 or 2; the guard `cpu-vendor-estimates` checks
-  it against `linux-arm64-docker-apple-m4`, `linux-x86_64-i7-12700h` and
-  `linux-x86_64-docker-ryzen-9850x3d`.
+  it against `linux-arm64-qemu-ff162`, `linux-x86_64-i7-12700h` and
+  `linux-x86_64-docker-ryzen-9850x3d-ff162`.
+- Firefox 162.0.2 vs 159.0, on both architectures: the compressor
+  (`audio.osc_comp`, bug 2089739) and what Skia's anti-aliased edges reach
+  (`canvas.blend.xor`, `drawImage`, `filter`, `paths`, `radial`, `text`, and
+  `layout.svg`; bug 2088854 changed the edge walker). The Intel recording is
+  still 159.0's, so on an ARM64 host the guard's Intel part fails until it is
+  recorded again.
 - OS, not CPU: Windows differs in Math sin/cos/tan/pow, layout, DOMMatrix,
   text and Vorbis; macOS in pow, layout, DOMMatrix and text.
 - Host-dependent rather than CPU-dependent: H.264 encoder availability,
