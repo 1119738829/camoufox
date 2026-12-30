@@ -4,8 +4,7 @@ Camoucat's real process tree, as observed rather than assumed:
 
     python (the test)
     ├── node                  Playwright's driver
-    │   └── camoucat-bin      the browser parent
-    │       ├── Socket Process
+    │   └── camoucat-bin      the browser parent, which also does the networking
     │       └── forkserver
     │           ├── Web Content     one per content process
     │           ├── RDD Process     media decoder
@@ -33,7 +32,6 @@ from typing import List, Optional
 
 # Names as the kernel reports them, from an observed tree.
 BROWSER = "camoucat-bin"
-SOCKET_PROCESS = "Socket Process"
 FORKSERVER = "forkserver"
 WEB_CONTENT = "Web Content"
 RDD = "RDD Process"
