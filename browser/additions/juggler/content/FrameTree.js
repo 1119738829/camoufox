@@ -11,6 +11,9 @@ const {Helper} = ChromeUtils.importESModule('resource://gre/modules/juggler/Help
 
 const helper = new Helper();
 
+// docshell/base/nsDocShellLoadTypes.h
+const LOAD_ERROR_PAGE = Ci.nsIDocShell.LOAD_CMD_NORMAL | (0x0001 << 16);
+
 // A page that loads in the parent process (about:config) has no frame tree
 // there until its window exists, which is after its load started. Keep each
 // such load's id for the frame that is made then, by browsing context id: a
@@ -116,6 +119,10 @@ export class FrameTree {
         if (!frame)
           return;
         this._reportAbortedNavigation(frame);
+        const isEmptyResponsePage = frame._isResponseEmpty && docShell.loadType === LOAD_ERROR_PAGE;
+        frame._isResponseEmpty = false;
+        if (isEmptyResponsePage)
+          return;
         frame._pendingNavigationId = helper.toProtocolNavigationId(loadIdentifier);
         this.emit(FrameTree.Events.NavigationStarted, frame);
       }, 'juggler-navigation-started-renderer'),
@@ -391,6 +398,16 @@ export class FrameTree {
 
     const isStop = flag & Ci.nsIWebProgressListener.STATE_STOP;
     if (isStop && frame._pendingNavigationId && status) {
+      // A 4xx or 5xx response that turned out to be empty ends with an error
+      // since Firefox bug 1956000. It was received, and the page Firefox opens
+      // for it commits the navigation. One that said so beforehand
+      // (Content-Length: 0) fails to load. Only an HTTP channel is asked: the
+      // content process crashes if a DocumentChannel is.
+      frame._isResponseEmpty =
+          (status === Cr.NS_ERROR_NET_EMPTY_RESPONSE || status === Cr.NS_ERROR_NET_ERROR_RESPONSE) &&
+          channel instanceof Ci.nsIHttpChannel && channel.contentLength !== 0;
+      if (frame._isResponseEmpty)
+        return;
       // Navigation is aborted.
       const navigationId = frame._pendingNavigationId;
       frame._pendingNavigationId = null;
@@ -538,6 +555,8 @@ class Frame {
     this._pendingNavigationId = null;
     // A navigation whose end is yet to be told (onStateChange).
     this._abortedNavigation = null;
+    // Its response was an empty 4xx or 5xx, whose page is yet to open.
+    this._isResponseEmpty = false;
 
     this._textInputProcessor = null;
 
