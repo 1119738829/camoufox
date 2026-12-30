@@ -123,11 +123,7 @@ def answers_on_one(answering: int) -> tuple:
             break
         except OSError:  # another program has this port on the other address
             server.close()
-    for _ in range(4):
-        client = socket.socket(family)
-        client.setblocking(False)
-        client.connect_ex((address, port))
-        held.append(client)
+    held.append(socket.create_connection((address, port)))  # fills the queue of one
     return server, held
 
 

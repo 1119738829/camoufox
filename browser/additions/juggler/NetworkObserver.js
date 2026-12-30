@@ -664,7 +664,7 @@ class NetworkRequest {
     // connection can predate its channel. Report those phases as a reused
     // connection's (0, which the client reads as -1), not as negative times.
     for (const phase of ['domainLookupStart', 'domainLookupEnd', 'connectStart', 'secureConnectionStart', 'connectEnd']) {
-      if (timing[phase] && timing[phase] < timing.startTime)
+      if (timing[phase] && timing[phase] <= timing.startTime)
         timing[phase] = 0;
     }
 
@@ -675,6 +675,9 @@ class NetworkRequest {
     let remotePort = undefined;
     try {
       remoteIPAddress = this.httpChannel.remoteAddress;
+      // Camoucat: Playwright's other browsers write an IPv6 address in brackets.
+      if (remoteIPAddress.includes(':'))
+        remoteIPAddress = `[${remoteIPAddress}]`;
       remotePort = this.httpChannel.remotePort;
     } catch (e) {
       // remoteAddress is not defined for cached requests.
