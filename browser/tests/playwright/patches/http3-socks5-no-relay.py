@@ -28,8 +28,8 @@ What PASS means:
       for: their associations are let go at once, and not kept for ever;
     * a relay that is granted and lost, with the timer of another request to
       the host due as the lost connection is let go: the browser lives;
-    * with no proxy, a burst whose QUIC an origin refuses is paced as Firefox
-      paces it.
+    * with no proxy and without Happy Eyeballs, a burst whose QUIC an origin
+      refuses is paced as Firefox paces it.
 
     python browser/tests/playwright/patches/http3-socks5-no-relay.py
 """
@@ -279,6 +279,10 @@ async def main() -> int:
         plain = [f"t{i}.{ZONE}" for i in range(BURST)]
         fresh = iter(hosts)
         prefs = {"network.http.http3.disable_when_third_party_roots_found": False}
+        if given == "nothing":
+            # Only the older timers hold a burst back when QUIC is refused. With
+            # Happy Eyeballs stock Firefox serves it at once.
+            prefs["network.http.happy_eyeballs_enabled"] = False
         server = {"server": await proxy.start()}
         proxy.names = dict.fromkeys(hosts + plain, ADDRESS)
         if given != "names":
