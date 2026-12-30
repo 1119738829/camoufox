@@ -1978,10 +1978,18 @@ index 3fa428049a..2859f126ed 100644
    bool UsingHttpProxy() const { return mUsingHttpProxy || mUsingHttpsProxy; }
  
 diff --git a/netwerk/protocol/http/nsHttpConnectionMgr.cpp b/netwerk/protocol/http/nsHttpConnectionMgr.cpp
-index 4f9ccc5e0a..65d3d999b7 100644
+index 4f9ccc5e0a..eafc7aa45c 100644
 --- a/netwerk/protocol/http/nsHttpConnectionMgr.cpp
 +++ b/netwerk/protocol/http/nsHttpConnectionMgr.cpp
-@@ -816,6 +816,15 @@ HttpConnectionBase* nsHttpConnectionMgr::FindCoalescableConnectionByHashKey(
+@@ -48,6 +48,7 @@
+ #include "nsNetSegmentUtils.h"
+ #include "nsNetUtil.h"
+ #include "nsQueryObject.h"
++#include "nsSocketTransport2.h"
+ #include "nsSocketTransportService2.h"
+ #include "nsStreamUtils.h"
+ 
+@@ -816,6 +817,15 @@ HttpConnectionBase* nsHttpConnectionMgr::FindCoalescableConnectionByHashKey(
        continue;
      }
  
@@ -1997,7 +2005,76 @@ index 4f9ccc5e0a..65d3d999b7 100644
      // Check this is a match and not a hash collision.
      const nsCString& matchKey = listOfWeakConns->ElementAt(j).mKey;
      if (matchKey != key.mString) {
-@@ -4275,6 +4284,42 @@ void nsHttpConnectionMgr::CheckTransInPendingQueue(nsHttpTransaction* aTrans) {
+@@ -921,6 +931,33 @@ HttpConnectionBase* nsHttpConnectionMgr::FindCoalescableConnection(
+   return nullptr;
+ }
+ 
++// Camoucat: the list is searched in order, and a WebSocket's HTTP/2 connection
++// found first keeps every later HTTP/3 connection open, used or not
++// (UpdateCoalescingForNewConn). A UDP relay takes longer to set up than a
++// SOCKS5 connection, which would put the WebSocket's first, so the order is
++// that of a Firefox at the proxy's exit.
++void nsHttpConnectionMgr::AddCoalescedConnection(
++    nsTArray<CoalescedConnection>& aList, HttpConnectionBase* aConn,
++    const nsCString& aKey) {
++  TimeStamp ready = TimeStamp::Now();
++  if (aConn->ConnectionInfo()->ProxyCarriesUdp()) {
++    if (RefPtr<HttpConnectionUDP> connUDP = do_QueryObject(aConn)) {
++      ready -= connUDP->RelayLost();
++    } else if (nsISocketTransport* transport = aConn->Transport()) {
++      ready -= static_cast<nsSocketTransport*>(transport)->ProxyLost();
++    }
++  }
++  size_t index = aList.Length();
++  while (index && aList[index - 1].mReady > ready) {
++    index--;
++  }
++  aList.InsertElementAt(
++      index, CoalescedConnection{do_GetWeakReference(
++                                     static_cast<nsISupportsWeakReference*>(
++                                         aConn)),
++                                 aKey, ready});
++}
++
+ void nsHttpConnectionMgr::UpdateCoalescingForNewConn(
+     HttpConnectionBase* newConn, ConnectionEntry* ent, bool aNoHttp3) {
+   MOZ_ASSERT(OnSocketThread(), "not on socket thread");
+@@ -993,17 +1030,14 @@ void nsHttpConnectionMgr::UpdateCoalescingForNewConn(
+          newConn, newConn->ConnectionInfo()->HashKey().get(),
+          coalescingKey.mHash));
+ 
+-    mCoalescingHash
+-        .LookupOrInsertWith(
++    AddCoalescedConnection(
++        *mCoalescingHash.LookupOrInsertWith(
+             coalescingKey.mHash,
+             [] {
+               LOG(("UpdateCoalescingForNewConn() need new list element\n"));
+               return std::make_unique<nsTArray<CoalescedConnection>>(1);
+-            })
+-        ->AppendElement(CoalescedConnection{
+-            do_GetWeakReference(
+-                static_cast<nsISupportsWeakReference*>(newConn)),
+-            coalescingKey.mString});
++            }),
++        newConn, coalescingKey.mString);
+   }
+ 
+   // this is a new connection that can be coalesced onto. hooray!
+@@ -3982,10 +4016,8 @@ void nsHttpConnectionMgr::RegisterOriginCoalescingKey(HttpConnectionBase* conn,
+ 
+   CoalescingKey newKey =
+       nsHttpConnectionInfo::BuildOriginFrameHashKey(ci, host, port);
+-  mCoalescingHash.GetOrInsertNew(newKey.mHash, 1)
+-      ->AppendElement(CoalescedConnection{
+-          do_GetWeakReference(static_cast<nsISupportsWeakReference*>(conn)),
+-          newKey.mString});
++  AddCoalescedConnection(*mCoalescingHash.GetOrInsertNew(newKey.mHash, 1), conn,
++                         newKey.mString);
+ 
+   LOG(
+       ("nsHttpConnectionMgr::RegisterOriginCoalescingKey "
+@@ -4275,6 +4307,42 @@ void nsHttpConnectionMgr::CheckTransInPendingQueue(nsHttpTransaction* aTrans) {
    MOZ_ASSERT(!foundInPendingQ);
  }
  
@@ -2041,7 +2118,7 @@ index 4f9ccc5e0a..65d3d999b7 100644
      nsHttpConnectionInfo* ci, nsresult aError) {
    ConnectionEntry* ent = mCT.GetWeak(ci->HashKey());
 diff --git a/netwerk/protocol/http/nsHttpConnectionMgr.h b/netwerk/protocol/http/nsHttpConnectionMgr.h
-index a38d9cec9a..14a214fff6 100644
+index a38d9cec9a..a8070e18b2 100644
 --- a/netwerk/protocol/http/nsHttpConnectionMgr.h
 +++ b/netwerk/protocol/http/nsHttpConnectionMgr.h
 @@ -220,6 +220,13 @@ class nsHttpConnectionMgr final : public HttpConnectionMgrShell,
@@ -2058,6 +2135,19 @@ index a38d9cec9a..14a214fff6 100644
    bool AllowToRetryDifferentIPFamilyForHttp3(nsHttpConnectionInfo* ci,
                                               nsresult aError);
    void SetRetryDifferentIPFamilyForHttp3(nsHttpConnectionInfo* ci,
+@@ -326,7 +333,12 @@ class nsHttpConnectionMgr final : public HttpConnectionMgrShell,
+   struct CoalescedConnection {
+     nsWeakPtr mConn;
+     nsCString mKey;
++    // Camoucat: when it was ready, less the time it lost to its proxy.
++    TimeStamp mReady;
+   };
++  static void AddCoalescedConnection(nsTArray<CoalescedConnection>& aList,
++                                     HttpConnectionBase* aConn,
++                                     const nsCString& aKey);
+   nsClassHashtable<nsUint32HashKey, nsTArray<CoalescedConnection>>
+       mCoalescingHash;
+ 
 diff --git a/netwerk/protocol/http/nsHttpTransaction.cpp b/netwerk/protocol/http/nsHttpTransaction.cpp
 index ec5078720d..2a3f6222b2 100644
 --- a/netwerk/protocol/http/nsHttpTransaction.cpp
