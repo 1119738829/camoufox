@@ -2,8 +2,8 @@ r"""
 The build renders Web Audio exactly as stock Firefox does on this CPU.
 
 Stock Firefox has one audio fingerprint per CPU architecture. The OS, the
-sound card, the sample rate and the Firefox version do not move it, so a value
-off those two is one no real machine produces (ci/tribal-rules.yml:
+sound card and the sample rate do not move it, so a value off those two is one
+no real machine produces (ci/tribal-rules.yml:
 audio-is-not-noised). Camoucat used to noise the render with a seed per
 identity (audio-fingerprint-manager.patch); that patch is gone.
 
@@ -19,15 +19,16 @@ guard sends both, as they do, and checks that nothing moves the render:
     context whose init script calls the old per-context setter, and in a
     second launch.
 
-Provenance of EXPECTED: the 2026-10 audio study (audio-study/probe/probe.html,
-the same graphs as PROBE below), 103 runs of stock Firefox 152-158.
-  x86-64: 61 runs on AMD Ryzen 7 9850X3D, EPYC 7763/9V45/9V74, Intel i7-8700B,
-          i9-11900H (Linux, macOS, Windows); the values are those of
-          linux-ff158-default.
-  arm64:  42 runs on Apple M1 (virtual), M4, M5 Ultra, Microsoft Cobalt
-          100/200, Neoverse-N2 (macOS, Linux, Windows); the values are those of
-          mac-m4-ff158-default.
-Every run of an architecture gave the same values, to the bit.
+Provenance of EXPECTED: stock Firefox 162.0.2, headless, a fresh profile,
+PROBE below run by a page.
+  x86-64: AMD Ryzen 7 9850X3D, Ubuntu 26.04.
+  arm64:  the linux-aarch64 release in a Debian trixie arm64 machine emulated
+          by QEMU, which gives stock 159.0's recorded values to the bit.
+Firefox 152 to 158 gave one other set per architecture, to the bit, on 103 runs
+under Linux, macOS and Windows (AMD Ryzen 7 9850X3D, EPYC 7763/9V45/9V74, Intel
+i7-8700B, i9-11900H; Apple M1, M4, M5 Ultra, Cobalt 100/200, Neoverse-N2), and
+159.0 gives it too. Bug 2089739 moved the DynamicsCompressor's: it converts
+decibels with expf(), not powf(). The biquad and the sine kept theirs.
 
 What PASS means: every probe in every context and launch equals EXPECTED for
 this architecture. On v158.0-beta.40 (noised) it fails.
@@ -45,19 +46,19 @@ from helpers import launch_kwargs  # noqa: E402
 
 EXPECTED = {
     "x86_64": {
-        "fpjs_sum": 35.749972093850374,
-        "fpjs_sha": "dea0ebd6064236abd66b8f8bf7a3abf2074db125ead84ed42fcfce9466c13be4",
-        "analyser_freq_sha": "7138c4b2b2ef186652377d768e612ff50cf7a85c101d999075ac17214e30c77a",
-        "analyser_time_sha": "5de5da950f528d069a03b1637eba01b46c99d4bbf05dc8b37058437d327b20e7",
+        "fpjs_sum": 35.749963242560625,
+        "fpjs_sha": "ec85e0ec5c3747223d02cfc074a31cd626a743e73a373f57a3aac7d255fd992d",
+        "analyser_freq_sha": "91ab2607eee120e05eba6e6542ee4b63dcbe001189a211be3f71c2ea020e6951",
+        "analyser_time_sha": "5bb4d39f7ef57b3cd1280b2141eb22b11e3c1226ba5f35abeb8d725a3f147860",
         "biquad_sum": 21012.13081460159,
         "biquad_sha": "2c227fe59bc7e92e7bca44e22c32ed87cc05f070871a33f3e14bf0cb2e849d08",
         "sine_sha": "b8c3978e7f5ea1c767066b9e7fda85ad011aa6e4e69de6aa0ca2f117c121102f",
     },
     "arm64": {
-        "fpjs_sum": 35.74996626004577,
-        "fpjs_sha": "8e127fb8b39c7e95dec34d0cefe176cd6585ac7fd5f851df6212db23c8a23aa7",
-        "analyser_freq_sha": "8e8c19b492461bb902ad5098e52858f753cabca248ccf90cde5740188d071f2f",
-        "analyser_time_sha": "2c2d59044cae47a80665a49cd50da10bc6eaa0ecb1b37120efc48e0334f83436",
+        "fpjs_sum": 35.74996085092425,
+        "fpjs_sha": "2dd80bd18f694033630e8e825a66dae48c2893fc3172e23747e205132f120cbb",
+        "analyser_freq_sha": "766bc35f7cb07a9843abe16238df2ea175f5df1d68aa4b28b460751bbac26682",
+        "analyser_time_sha": "e40ff2bb5c358b211b9eab6f226ecdef46e64906eb80670ff7d29820b35f27e6",
         "biquad_sum": 21012.13078325092,
         "biquad_sha": "9fdc1dba7e3a7e10fe22bf1815a533fc69a3dd3ab1190dad8f898d24f3a2f207",
         "sine_sha": "b8c3978e7f5ea1c767066b9e7fda85ad011aa6e4e69de6aa0ca2f117c121102f",
