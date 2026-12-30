@@ -62,6 +62,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 from aioquic.asyncio import QuicConnectionProtocol, serve
@@ -226,6 +227,8 @@ class SharedOrigin:
             writer.write(len(payload).to_bytes(3, "big") + bytes((kind, flags)) + struct.pack("!I", stream) + payload)
 
         try:
+            # Before Python 3.13 start_tls() loses a ClientHello already read.
+            writer.transport.pause_reading()
             await asyncio.sleep(self.SOCKET_DELAY)
             await writer.start_tls(self._tls)
             await reader.readexactly(24)
@@ -605,7 +608,12 @@ async def main() -> int:
                                 [f"wss://{names[0]}:{shared.port}/"]
                                 + [f"https://{name}:{shared.port}/" for name in names[1:]])
             await asyncio.wait_for(shared.socket_ready.wait(), 15)
-            await asyncio.sleep(4)
+            # Firefox takes three seconds to close one. The deadline is short
+            # of the 30 after which it closes any idle connection.
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline and not (
+                    len(shared.connections) == 2 and all(c.requests or c.closed for c in shared.connections)):
+                await asyncio.sleep(0.1)
             unused = [c for c in shared.connections if c.ready and not c.requests]
             return {"requests": sum(c.requests for c in shared.connections), "unused": len(unused),
                     "unused left open": sum(not c.closed for c in unused)}
