@@ -11,6 +11,10 @@ next to the launch OS's interface font:
     AsyncNewContext(browser, os="macos") on a browser launched os="windows":
     navigator.platform "MacIntel", getComputedStyle(caption).fontFamily "Segoe UI"
 
+The launch here has no Helvetica, as 2.7 % of the Windows font lists do. A
+context was held to the launch's list as well as its own, so on such a launch
+macOS had no Helvetica and system-ui was another font.
+
 Each context here is probed for its platform, the family `font: caption`
 computes to, and whether `system-ui` measures as that OS's interface family.
 
@@ -50,9 +54,13 @@ PROBE = """(uiFamily) => {
 
 async def run(binary):
     from camoucat.async_api import AsyncCamoucat, AsyncNewContext
+    from camoucore.camoucat import fingerprints
+
+    fonts = fingerprints._generate_random_font_subset("windows", seed=1)
 
     results = []
     async with AsyncCamoucat(headless=True, os="windows", canvas_noise=True,
+                             config={"fonts": [font for font in fonts if font != "Helvetica"]},
                              executable_path=str(binary), i_know_what_im_doing=True) as browser:
         launch_page = await browser.new_page()
         await launch_page.set_content("<body></body>")

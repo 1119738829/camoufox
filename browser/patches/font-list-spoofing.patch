@@ -222,7 +222,7 @@ index 6d4116755b..3a44627ba4 100644
  // finding on a page.
  partial interface Window {
 diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList.cpp
-index ce15fdbf4e..26880cab6c 100644
+index 1a18fc5ffa..0aad27bcef 100644
 --- a/gfx/thebes/gfxPlatformFontList.cpp
 +++ b/gfx/thebes/gfxPlatformFontList.cpp
 @@ -29,6 +29,7 @@
@@ -233,28 +233,49 @@ index ce15fdbf4e..26880cab6c 100644
  #include "mozilla/gfx/2D.h"
  #include "mozilla/gfx/Logging.h"
  #include "mozilla/glean/GfxMetrics.h"
-@@ -1786,6 +1787,16 @@ bool gfxPlatformFontList::FindAndAddFamiliesLocked(
-   nsAutoCString key;
-   GenerateFontListKey(aFamily, key);
+@@ -907,10 +908,16 @@ void gfxPlatformFontList::GenerateFontListKey(nsACString& aKeyName) {
+   ToLowerCase(aKeyName);
+ }
  
-+  // Per-context font list filtering
-+  {
-+    uint32_t ctx = mozilla::dom::FontListManager::GetCurrentContext();
-+    if (ctx != 0 && mozilla::dom::FontListManager::HasFontList(ctx)) {
-+      if (!mozilla::dom::FontListManager::IsFontAllowed(ctx, key)) {
-+        return false;
-+      }
-+    }
-+  }
++// The context being looked up for, if it has a font list of its own; else 0.
++static uint32_t ContextWithFontList() {
++  const uint32_t ctx = mozilla::dom::FontListManager::GetCurrentContext();
++  return ctx && mozilla::dom::FontListManager::HasFontList(ctx) ? ctx : 0;
++}
 +
-   bool allowHidden = bool(aFlags & FindFamiliesFlags::eSearchHiddenFamilies);
-   FontVisibility visibilityLevel =
-       aFontVisibilityProvider ? aFontVisibilityProvider->GetFontVisibility()
+ /* static */
+ bool gfxPlatformFontList::MaskedFontListAppliesTo(
+     FontVisibilityProvider* aFontVisibilityProvider) {
+-  if (!MaskConfig::HasFontAllowlist()) {
++  if (!MaskConfig::HasFontAllowlist() && !ContextWithFontList()) {
+     return false;
+   }
+   // Chrome documents are not inspectable by the page and they need the host's
+@@ -925,9 +932,16 @@ bool gfxPlatformFontList::MaskedFontListAppliesTo(
+ bool gfxPlatformFontList::MaskedFontListBlocks(
+     FontVisibilityProvider* aFontVisibilityProvider,
+     const nsACString& aLowercaseFamily) {
+-  return MaskedFontListAppliesTo(aFontVisibilityProvider) &&
+-         !MaskConfig::IsFontAllowed(std::string_view(
+-             aLowercaseFamily.BeginReading(), aLowercaseFamily.Length()));
++  if (!MaskedFontListAppliesTo(aFontVisibilityProvider)) {
++    return false;
++  }
++  // A context's own list replaces the launch's. Applying both left it the
++  // fonts the two have in common, a set no real machine has.
++  if (const uint32_t ctx = ContextWithFontList()) {
++    return !mozilla::dom::FontListManager::IsFontAllowed(ctx, aLowercaseFamily);
++  }
++  return !MaskConfig::IsFontAllowed(std::string_view(
++      aLowercaseFamily.BeginReading(), aLowercaseFamily.Length()));
+ }
+ 
+ // Used if a stylo thread wants to trigger InitOtherFamilyNames in the main
 diff --git a/gfx/thebes/gfxTextRun.cpp b/gfx/thebes/gfxTextRun.cpp
-index 20a08075b9..ed4b968e52 100644
+index 0da8cf9478..81d411e93d 100644
 --- a/gfx/thebes/gfxTextRun.cpp
 +++ b/gfx/thebes/gfxTextRun.cpp
-@@ -34,6 +34,7 @@
+@@ -35,6 +35,7 @@
  #include "nsStyleConsts.h"
  #include "nsStyleUtil.h"
  #include "nsUnicodeProperties.h"
@@ -262,7 +283,7 @@ index 20a08075b9..ed4b968e52 100644
  #include "mozilla/dom/Document.h"
  #include "mozilla/dom/RoverfoxStorageManager.h"
  #include "mozilla/dom/WorkerPrivate.h"
-@@ -1937,6 +1938,8 @@ class DeferredClearResolvedFonts final : public nsIRunnable {
+@@ -2001,6 +2002,8 @@ class DeferredClearResolvedFonts final : public nsIRunnable {
  NS_IMPL_ISUPPORTS(DeferredClearResolvedFonts, nsIRunnable)
  
  void gfxFontGroup::EnsureFontList() {
@@ -271,19 +292,19 @@ index 20a08075b9..ed4b968e52 100644
    // Ensure resolved font instances are valid; discard them if necessary.
    auto* pfl = gfxPlatformFontList::PlatformFontList();
    if (mFontListGeneration != pfl->GetGeneration()) {
+@@ -4181,6 +4184,7 @@ already_AddRefed<gfxFont> gfxFontGroup::WhichSystemFontSupportsChar(
+     uint32_t aCh, uint32_t aNextCh, Script aRunScript,
+     FontPresentation aPresentation) {
+   FontVisibility visibility;
++  mozilla::dom::AutoFontListContext autoFontListCtx(mUserContextId);
+   return gfxPlatformFontList::PlatformFontList()->SystemFindFontForChar(
+       mFontVisibilityProvider, aCh, aNextCh, aRunScript, aPresentation, &mStyle,
+       &visibility);
 diff --git a/gfx/thebes/gfxUserFontSet.cpp b/gfx/thebes/gfxUserFontSet.cpp
-index 391aca5ffa..5343c64d67 100644
+index 220ff52b54..4759328a84 100644
 --- a/gfx/thebes/gfxUserFontSet.cpp
 +++ b/gfx/thebes/gfxUserFontSet.cpp
-@@ -4,6 +4,7 @@
- 
- #include "gfxUserFontSet.h"
- 
-+#include "FontVisibilityProvider.h"
- #include "gfxOTSUtils.h"
- #include "gfxPlatform.h"
- #include "gfxPlatformFontList.h"
-@@ -16,6 +17,8 @@
+@@ -16,6 +16,8 @@
  #include "mozilla/ServoStyleSet.h"
  #include "mozilla/StaticPrefs_gfx.h"
  #include "mozilla/dom/FontFaceSetImpl.h"
@@ -292,36 +313,22 @@ index 391aca5ffa..5343c64d67 100644
  #include "mozilla/dom/WorkerCommon.h"
  #include "mozilla/gfx/2D.h"
  #include "mozilla/glean/GfxMetrics.h"
-@@ -491,6 +494,29 @@ void gfxUserFontEntry::DoLoadNextSrc(bool aIsContinue) {
-             fe = nullptr;
-           }
-         }
-+        // Camoucat per-context: the same check against the context's own font
-+        // list, which the global one above knows nothing about (#759). The
-+        // context is the font set's principal's: a worker has no document, and
-+        // a src after a failed url() loads on the main thread for it. Chrome
-+        // is exempt, as in MaskedFontListAppliesTo.
-+        if (fe) {
-+          FontVisibilityProvider* provider =
-+              fontSet->GetFontVisibilityProvider();
-+          RefPtr<gfxFontSrcPrincipal> principal =
-+              fontSet->GetStandardFontLoadPrincipal();
-+          const uint32_t ctx =
-+              principal ? mozilla::dom::RoverfoxStorageManager::UserContextId(
-+                              principal->NodePrincipal())
-+                        : 0;
-+          if (ctx != 0 && !(provider && provider->IsChrome())) {
-+            nsAutoCString familyKey(fe->FamilyName());
-+            ToLowerCase(familyKey);
-+            if (!mozilla::dom::FontListManager::IsFontAllowed(ctx,
-+                                                              familyKey)) {
-+              fe = nullptr;
-+            }
-+          }
-+        }
-         // Note that we've attempted a local lookup, even if it failed,
-         // as this means we are dependent on any updates to the font list.
-         mSeenLocalSource = true;
+@@ -489,6 +491,15 @@ void gfxUserFontEntry::DoLoadNextSrc(bool aIsContinue) {
+       // Don't look up local fonts if the font whitelist is being used.
+       RefPtr<gfxFontEntry> fe;
+       if (!pfl->IsFontFamilyWhitelistActive()) {
++        // The font set's principal names the context: a worker has no document,
++        // and a src after a failed url() loads on the main thread for it.
++        RefPtr<gfxFontSrcPrincipal> fontSetPrincipal =
++            fontSet->GetStandardFontLoadPrincipal();
++        mozilla::dom::AutoFontListContext autoFontListCtx(
++            fontSetPrincipal
++                ? mozilla::dom::RoverfoxStorageManager::UserContextId(
++                      fontSetPrincipal->NodePrincipal())
++                : 0);
+         fe = gfxPlatform::GetPlatform()->LookupLocalFont(
+             fontSet->GetFontVisibilityProvider(), currSrc.mLocalName, Weight(),
+             Width(), SlantStyle());
 diff --git a/layout/style/FontFaceSet.cpp b/layout/style/FontFaceSet.cpp
 index a25930c9f1..aa8b0d72a0 100644
 --- a/layout/style/FontFaceSet.cpp
