@@ -1,7 +1,7 @@
 r"""
 Camoucat must expose web content the same files a stock Firefox release does.
 
-Twelve chrome/resource packages are flagged `contentaccessible=yes`. Any page,
+A few chrome/resource packages are flagged `contentaccessible=yes`. Any page,
 from any origin, can load their files as subresources -- ALLOW_CHROME in
 caps/nsScriptSecurityManager.cpp checks the target package's flag and never the
 source -- so a file Camoucat adds, drops or changes there is a build tell:
@@ -71,12 +71,15 @@ UNREACHABLE_DIFFERENCES = {
         "at line 7, before the patched class",
 }
 
-# Loaded from a page and asserted against stock Firefox 152.0.4. Each entry is
+# Loaded from a page and asserted against stock Firefox 162.0.2. Each entry is
 # (url, must_load). Regenerate by running the same probe against a stock build.
+# chrome://global is in every build, and closed to pages since bug 2088635.
 LIVE_PROBES = [
-    ("chrome://global/content/aboutSupport.js", True),
-    ("chrome://global/content/crashes.js", True),
+    ("chrome://browser/content/aboutRobots.js", True),
+    ("chrome://browser/content/aboutTabCrashed.js", True),
     ("chrome://browser/content/browser-init.js", True),
+    ("chrome://global/content/aboutSupport.js", False),
+    ("chrome://global/content/crashes.js", False),
     ("chrome://browser/content/browser-development-helpers.js", False),
     ("chrome://browser/content/does-not-exist-control.js", False),
 ]
@@ -240,10 +243,10 @@ def live_check(binary: Path, failures: list) -> None:
         if got is None:
             failures.append(f"live: {url} timed out")
         elif got != must_load:
-            verb = "did not load but stock loads it" if must_load else "loaded but stock does not ship it"
+            verb = "did not load but stock loads it" if must_load else "loaded but stock does not load it"
             failures.append(f"live: {url} {verb}")
         else:
-            print(f"  ok  {'loads' if must_load else 'absent':7} {url}")
+            print(f"  ok  {'loads' if must_load else 'refused':7} {url}")
 
 
 def main() -> int:

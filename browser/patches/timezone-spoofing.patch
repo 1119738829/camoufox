@@ -1,8 +1,8 @@
 diff --git a/dom/base/Document.cpp b/dom/base/Document.cpp
-index 5deb11fe65..11effdcb40 100644
+index 111455108a..fed53dc2e1 100644
 --- a/dom/base/Document.cpp
 +++ b/dom/base/Document.cpp
-@@ -30,7 +30,9 @@
+@@ -31,7 +31,9 @@
  #include "PseudoStyleType.h"
  #include "SharedLcpMarkerState.h"
  #include "StorageAccessPermissionRequest.h"
@@ -12,7 +12,7 @@ index 5deb11fe65..11effdcb40 100644
  #include "domstubs.h"
  #include "gfxPlatform.h"
  #include "imgIContainer.h"
-@@ -4606,10 +4608,15 @@ void Document::SetDocumentURI(nsIURI* aURI) {
+@@ -4675,10 +4677,15 @@ void Document::SetDocumentURI(nsIURI* aURI) {
  }
  
  static void GetFormattedTimeString(PRTime aTime, bool aUniversal,
@@ -30,7 +30,7 @@ index 5deb11fe65..11effdcb40 100644
    // "MM/DD/YYYY hh:mm:ss"
    char formatedTime[24];
    if (SprintfLiteral(formatedTime, "%02d/%02d/%04d %02d:%02d:%02d",
-@@ -4629,6 +4636,7 @@ void Document::GetLastModified(nsAString& aLastModified) const {
+@@ -4698,6 +4705,7 @@ void Document::GetLastModified(nsAString& aLastModified) const {
    } else {
      GetFormattedTimeString(PR_Now(),
                             ShouldResistFingerprinting(RFPTarget::JSDateTimeUTC),
@@ -38,7 +38,7 @@ index 5deb11fe65..11effdcb40 100644
                             aLastModified);
    }
  }
-@@ -12247,6 +12255,7 @@ void Document::RetrieveRelevantHeaders(nsIChannel* aChannel) {
+@@ -12391,6 +12399,7 @@ void Document::RetrieveRelevantHeaders(nsIChannel* aChannel) {
    if (modDate != 0) {
      GetFormattedTimeString(modDate,
                             ShouldResistFingerprinting(RFPTarget::JSDateTimeUTC),
@@ -189,10 +189,10 @@ index 0000000000..1fcad9fa04
 +
 +#endif  // mozilla_dom_TimezoneManager_h
 diff --git a/dom/base/moz.build b/dom/base/moz.build
-index fe38984065..22a5bd52bc 100644
+index e6e5729a1f..b7f13fd48a 100644
 --- a/dom/base/moz.build
 +++ b/dom/base/moz.build
-@@ -290,6 +290,7 @@ EXPORTS.mozilla.dom += [
+@@ -292,6 +292,7 @@ EXPORTS.mozilla.dom += [
      "TimeoutBudgetManager.h",
      "TimeoutHandler.h",
      "TimeoutManager.h",
@@ -200,7 +200,7 @@ index fe38984065..22a5bd52bc 100644
      "TreeIterator.h",
      "TreeOrderedArray.h",
      "TreeOrderedArrayInlines.h",
-@@ -515,6 +516,7 @@ UNIFIED_SOURCES += [
+@@ -519,6 +520,7 @@ UNIFIED_SOURCES += [
      "TimeoutExecutor.cpp",
      "TimeoutHandler.cpp",
      "TimeoutManager.cpp",
@@ -209,10 +209,10 @@ index fe38984065..22a5bd52bc 100644
      "UIDirectionManager.cpp",
      "UserActivation.cpp",
 diff --git a/dom/base/nsGlobalWindowInner.cpp b/dom/base/nsGlobalWindowInner.cpp
-index 647a5ee086..8b5f5a2234 100644
+index 5caadf247f..24b8fbf40e 100644
 --- a/dom/base/nsGlobalWindowInner.cpp
 +++ b/dom/base/nsGlobalWindowInner.cpp
-@@ -246,6 +246,8 @@
+@@ -245,6 +245,8 @@
  #include "nsICookieService.h"
  #include "nsID.h"
  #include "nsIDOMStorageManager.h"
@@ -221,7 +221,7 @@ index 647a5ee086..8b5f5a2234 100644
  #include "nsIDOMXULControlElement.h"
  #include "nsIDeviceSensors.h"
  #include "nsIDocShell.h"
-@@ -7803,6 +7805,29 @@ IntlUtils* nsGlobalWindowInner::GetIntlUtils(ErrorResult& aError) {
+@@ -7621,6 +7623,29 @@ IntlUtils* nsGlobalWindowInner::GetIntlUtils(ErrorResult& aError) {
    return mIntlUtils;
  }
  
@@ -252,10 +252,10 @@ index 647a5ee086..8b5f5a2234 100644
    MOZ_ASSERT(aSharedWorker);
    MOZ_ASSERT(!mSharedWorkers.Contains(aSharedWorker));
 diff --git a/dom/base/nsGlobalWindowInner.h b/dom/base/nsGlobalWindowInner.h
-index 3f20ec188b..3ac9010ba3 100644
+index 51a0a855a4..43ec47c15e 100644
 --- a/dom/base/nsGlobalWindowInner.h
 +++ b/dom/base/nsGlobalWindowInner.h
-@@ -692,6 +692,8 @@ class nsGlobalWindowInner final : public mozilla::dom::EventTarget,
+@@ -684,6 +684,8 @@ class nsGlobalWindowInner final : public mozilla::dom::EventTarget,
  
    mozilla::dom::IntlUtils* GetIntlUtils(mozilla::ErrorResult& aRv);
  
@@ -265,10 +265,10 @@ index 3f20ec188b..3ac9010ba3 100644
  
    void ForgetSharedWorker(mozilla::dom::SharedWorker* aSharedWorker);
 diff --git a/dom/base/nsGlobalWindowOuter.cpp b/dom/base/nsGlobalWindowOuter.cpp
-index 5c94520039..7efb9483ea 100644
+index 56b94cf559..474f926681 100644
 --- a/dom/base/nsGlobalWindowOuter.cpp
 +++ b/dom/base/nsGlobalWindowOuter.cpp
-@@ -87,6 +87,9 @@
+@@ -86,6 +86,9 @@
  #include "js/friend/WindowProxy.h"  // js::IsWindowProxy, js::SetWindowProxy
  #include "jsapi.h"
  #include "jsfriendapi.h"
@@ -276,9 +276,9 @@ index 5c94520039..7efb9483ea 100644
 +#include "mozilla/dom/RoverfoxStorageManager.h"
 +#include "js/Date.h"
  #include "mozilla/Likely.h"
+ #include "mozilla/LookAndFeel.h"
  #include "mozilla/Preferences.h"
- #include "mozilla/SchedulerGroup.h"
-@@ -2540,6 +2543,29 @@ nsresult nsGlobalWindowOuter::SetNewDocument(Document* aDocument,
+@@ -2534,6 +2537,29 @@ nsresult nsGlobalWindowOuter::SetNewDocument(Document* aDocument,
      MOZ_ALWAYS_SUCCEEDS(bc->SetCurrentInnerWindowId(mInnerWindow->WindowID()));
    }
  
@@ -309,7 +309,7 @@ index 5c94520039..7efb9483ea 100644
    // its not being reused and clear our reference.
    if (doomCurrentInner) {
 diff --git a/dom/base/nsJSEnvironment.cpp b/dom/base/nsJSEnvironment.cpp
-index 2da511a657..3b4f16cd41 100644
+index 2ac15d4dac..f7b0bcf5cd 100644
 --- a/dom/base/nsJSEnvironment.cpp
 +++ b/dom/base/nsJSEnvironment.cpp
 @@ -3,6 +3,9 @@
@@ -322,7 +322,7 @@ index 2da511a657..3b4f16cd41 100644
  
  #include "mozilla/EventDispatcher.h"
  #include "mozilla/HoldDropJSObjects.h"
-@@ -1804,6 +1807,16 @@ void nsJSContext::EnsureStatics() {
+@@ -1799,6 +1802,16 @@ void nsJSContext::EnsureStatics() {
      return;
    }
  
@@ -340,10 +340,10 @@ index 2da511a657..3b4f16cd41 100644
    MOZ_ASSERT(NS_IsMainThread());
  
 diff --git a/dom/webidl/Window.webidl b/dom/webidl/Window.webidl
-index 462b228c38..ab57be9ba9 100644
+index bf4d41fa51..5b6a55c552 100644
 --- a/dom/webidl/Window.webidl
 +++ b/dom/webidl/Window.webidl
-@@ -953,6 +953,12 @@ partial interface Window {
+@@ -956,6 +956,12 @@ partial interface Window {
    undefined setSpeechVoices(DOMString voices);
  };
  
@@ -357,7 +357,7 @@ index 462b228c38..ab57be9ba9 100644
  // finding on a page.
  partial interface Window {
 diff --git a/dom/workers/WorkerPrivate.cpp b/dom/workers/WorkerPrivate.cpp
-index 8ec2188c13..f2c6e45839 100644
+index b7ec1de7ff..cf7597d9c1 100644
 --- a/dom/workers/WorkerPrivate.cpp
 +++ b/dom/workers/WorkerPrivate.cpp
 @@ -21,6 +21,8 @@
@@ -369,7 +369,7 @@ index 8ec2188c13..f2c6e45839 100644
  #include "js/Exception.h"
  #include "js/LocaleSensitive.h"
  #include "js/MemoryMetrics.h"
-@@ -6763,6 +6765,20 @@ WorkerGlobalScope* WorkerPrivate::GetOrCreateGlobalScope(JSContext* aCx) {
+@@ -6755,6 +6757,20 @@ WorkerGlobalScope* WorkerPrivate::GetOrCreateGlobalScope(JSContext* aCx) {
      data->mScope->DisconnectGlobalTeardownObservers();
    }
  
@@ -431,7 +431,7 @@ index ba2f3c2e60..b2cad84d03 100644
        int32_t offset =
            (prtime.tm_params.tp_gmt_offset + prtime.tm_params.tp_dst_offset) /
 diff --git a/js/public/Date.h b/js/public/Date.h
-index 55c8db661d..8472a8d11a 100644
+index 55c8db661d..8da559e0b3 100644
 --- a/js/public/Date.h
 +++ b/js/public/Date.h
 @@ -55,6 +55,8 @@ namespace JS {
@@ -444,7 +444,7 @@ index 55c8db661d..8472a8d11a 100644
  class ClippedTime;
  inline ClippedTime TimeClip(double time);
 diff --git a/js/src/vm/DateTime.cpp b/js/src/vm/DateTime.cpp
-index 57e8f2e9e0..8412dfea76 100644
+index a358ad1bf5..690ebed68c 100644
 --- a/js/src/vm/DateTime.cpp
 +++ b/js/src/vm/DateTime.cpp
 @@ -35,6 +35,7 @@
@@ -476,7 +476,7 @@ index 57e8f2e9e0..8412dfea76 100644
  int64_t js::DateTimeInfo::toClampedSeconds(int64_t milliseconds) {
    int64_t seconds = milliseconds / msPerSecond;
    int64_t millis = milliseconds % msPerSecond;
-@@ -626,6 +641,18 @@ JS_PUBLIC_API bool JS::SetTimeZoneOverride(const char* timeZoneId) {
+@@ -581,6 +596,18 @@ JS_PUBLIC_API bool JS::SetTimeZoneOverride(const char* timeZoneId) {
    return true;
  }
  
@@ -508,10 +508,10 @@ index 41b0c5be27..eb11caadb2 100644
    // The spec implicitly assumes DST and time zone adjustment information
    // never change in the course of a function -- sometimes even across
 diff --git a/js/src/vm/Realm.cpp b/js/src/vm/Realm.cpp
-index 7b5d84a787..677aae8f3c 100644
+index a0fe902fae..8eb6ec0b21 100644
 --- a/js/src/vm/Realm.cpp
 +++ b/js/src/vm/Realm.cpp
-@@ -614,10 +614,19 @@ void Realm::setLocaleOverride(const char* locale) {
+@@ -618,10 +618,19 @@ void Realm::setLocaleOverride(const char* locale) {
  }
  
  js::DateTimeInfo* Realm::getDateTimeInfo() {
@@ -536,7 +536,7 @@ index 7b5d84a787..677aae8f3c 100644
  }
  
 diff --git a/js/src/vm/Realm.h b/js/src/vm/Realm.h
-index f0c06ebdb0..9ca9f980d8 100644
+index 5b1b774782..eda9bf9d9d 100644
 --- a/js/src/vm/Realm.h
 +++ b/js/src/vm/Realm.h
 @@ -363,6 +363,8 @@ class JS::Realm : public JS::shadow::Realm {

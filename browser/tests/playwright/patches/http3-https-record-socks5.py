@@ -41,7 +41,12 @@ What PASS means:
     * behind the proxy, a WebSocket's HTTPS record is asked of the resolver
       as it is with no proxy: the proxy carries the DoH requests and is the
       network, so DNS prefetch stays on. With no addon, since uBlock Origin
-      turns prefetch off.
+      turns prefetch off;
+    * a page that opens a WebSocket and fetches from two more names of one
+      address and certificate leaves no QUIC connection open without a
+      request, as with no proxy. Firefox keeps such a connection when the
+      WebSocket's HTTP/2 one was ready before any over QUIC, which a relay
+      that is slow to set up must not bring about.
 
     python browser/tests/playwright/patches/http3-https-record-socks5.py
 """
@@ -57,7 +62,14 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
+
+from aioquic.asyncio import QuicConnectionProtocol, serve
+from aioquic.h3.connection import H3_ALPN, H3Connection
+from aioquic.h3.events import HeadersReceived
+from aioquic.quic.configuration import QuicConfiguration
+from aioquic.quic.events import ConnectionTerminated, HandshakeCompleted, ProtocolNegotiated
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -153,6 +165,94 @@ class Origin(relayed.Origin):
             "quic with requests": len(with_requests),
             "quic of one datagram": sum(len(sizes) == 1 for sizes in self.datagrams.values()),
         }
+
+
+class SharedOrigin:
+    """Every name of ZONE on one port: HTTP/3, and HTTP/2 that accepts
+    WebSockets, whose TLS starts SOCKET_DELAY late. A QUIC connection after
+    the first is LATE, so its request is on the first one by the time it is
+    ready."""
+
+    SOCKET_DELAY = 0.2
+    LATE = 0.3
+
+    def __init__(self, cert: str, key: str) -> None:
+        self._cert, self._key = cert, key
+        self.port = free_port()
+        self.connections = []  # every QUIC connection
+        self.socket_ready = asyncio.Event()  # the WebSocket's connection is up
+
+    async def start(self) -> None:
+        origin, loop = self, asyncio.get_running_loop()
+
+        class Recorded(QuicConnectionProtocol):
+            def __init__(self, *args, **kwargs) -> None:
+                super().__init__(*args, **kwargs)
+                self.h3, self.ready, self.closed, self.requests = None, False, False, 0
+                origin.connections.append(self)
+
+            def quic_event_received(self, event) -> None:
+                if isinstance(event, ProtocolNegotiated):
+                    self.h3 = H3Connection(self._quic)
+                self.ready |= isinstance(event, HandshakeCompleted)
+                self.closed |= isinstance(event, ConnectionTerminated)
+                for ev in self.h3.handle_event(event) if self.h3 else ():
+                    if isinstance(ev, HeadersReceived):
+                        self.requests += 1
+                        self.h3.send_headers(ev.stream_id, [(b":status", b"200")], end_stream=True)
+                self.transmit()
+
+        quic = QuicConfiguration(is_client=False, alpn_protocols=H3_ALPN)
+        quic.load_cert_chain(self._cert, self._key)
+        self._quic = await serve(ADDRESS, self.port, configuration=quic, create_protocol=Recorded)
+        received, sources = self._quic.datagram_received, []
+
+        def late(data, addr) -> None:
+            if addr not in sources:
+                sources.append(addr)
+            loop.call_later(self.LATE if sources.index(addr) else 0, received, data, addr)
+
+        self._quic.datagram_received = late
+        self._tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self._tls.load_cert_chain(self._cert, self._key)
+        self._tls.set_alpn_protocols(["h2"])
+        try:
+            self._tcp = await asyncio.start_server(self._serve_tcp, ADDRESS, self.port)
+        except OSError:
+            self._quic.close()
+            raise
+
+    async def _serve_tcp(self, reader, writer) -> None:
+        def frame(kind: int, flags: int, stream: int, payload: bytes = b"") -> None:
+            writer.write(len(payload).to_bytes(3, "big") + bytes((kind, flags)) + struct.pack("!I", stream) + payload)
+
+        try:
+            # Before Python 3.13 start_tls() loses a ClientHello already read.
+            writer.transport.pause_reading()
+            await asyncio.sleep(self.SOCKET_DELAY)
+            await writer.start_tls(self._tls)
+            await reader.readexactly(24)
+            frame(4, 0, 0, struct.pack("!HI", 8, 1))  # takes WebSockets (RFC 8441)
+            while True:
+                header = await reader.readexactly(9)
+                kind, flags, stream = header[3], header[4], struct.unpack("!I", header[5:])[0]
+                payload = await reader.readexactly(int.from_bytes(header[:3], "big"))
+                if kind == 4 and not flags & 1:
+                    frame(4, 1, 0)
+                elif kind == 6 and not flags & 1:
+                    frame(6, 1, 0, payload)
+                elif kind == 1:
+                    # The WebSocket's CONNECT: :status 200, and it stays open.
+                    frame(1, 4, stream, b"\x88")
+                    self.socket_ready.set()
+        except (ConnectionError, ssl.SSLError, asyncio.IncompleteReadError):
+            pass
+        finally:
+            writer.close()
+
+    def close(self) -> None:
+        self._quic.close()
+        self._tcp.close()
 
 
 class Resolver:
@@ -474,6 +574,54 @@ async def main() -> int:
                 closing.close()
         return (f"_{socket_origin.port}._https.{socket_origin.name}", 65) in resolver.asked
 
+    async def unused_connections(proxied: bool = False) -> dict:
+        """What becomes of the QUIC connections of two fetches beside a
+        WebSocket, all three names on one SharedOrigin. The proxy grants no
+        association before the WebSocket is open."""
+        resolver = Resolver(cert, key)
+        resolver.alpn = (b"h3", b"h2")
+        page_origin = await origin(resolver, False)
+        while True:
+            shared = SharedOrigin(cert, key)
+            try:
+                await shared.start()
+            except OSError:  # the port is free for TCP and taken for UDP
+                continue
+            break
+        names = [f"s{i}.{ZONE}" for i in range(3)]
+        resolver.ports.update(dict.fromkeys(names, shared.port))
+        visited = asyncio.Event()
+
+        async def associate() -> None:
+            if visited.is_set():
+                await shared.socket_ready.wait()
+
+        proxy = DistantProxy(associate=associate) if proxied else None
+        browser = await launch(resolver, proxy, addons=False)
+        page = await (await browser.new_context()).new_page()
+        try:
+            await page.goto(page_origin.url)
+            visited.set()
+            await page.evaluate("""([socket, ...urls]) => {
+                window.socket = new WebSocket(socket);
+                for (const url of urls) fetch(url, {mode: 'no-cors', credentials: 'include'}); }""",
+                                [f"wss://{names[0]}:{shared.port}/"]
+                                + [f"https://{name}:{shared.port}/" for name in names[1:]])
+            await asyncio.wait_for(shared.socket_ready.wait(), 15)
+            # Firefox takes three seconds to close one. The deadline is short
+            # of the 30 after which it closes any idle connection.
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline and not (
+                    len(shared.connections) == 2 and all(c.requests or c.closed for c in shared.connections)):
+                await asyncio.sleep(0.1)
+            unused = [c for c in shared.connections if c.ready and not c.requests]
+            return {"requests": sum(c.requests for c in shared.connections), "unused": len(unused),
+                    "unused left open": sum(not c.closed for c in unused)}
+        finally:
+            await browser.close()
+            for closing in (page_origin, shared, resolver, *([proxy] if proxy else [])):
+                closing.close()
+
     async def answers_speed_up() -> dict:
         """A fetch from an origin whose IPv6 address is still being asked for
         while its QUIC connection waits for the association. The resolver's
@@ -570,6 +718,15 @@ async def main() -> int:
         checks.append(("a WebSocket, no proxy: its HTTPS record is asked (the guard's reference)", direct, direct))
         checks.append(("a WebSocket, behind the proxy: its HTTPS record is asked, as with no proxy",
                        (asked := await socket_record(DistantProxy())) == direct, asked))
+        what = "a WebSocket and two fetches at once"
+        direct = await unused_connections()
+        checks.append((f"{what}, no proxy: no QUIC connection is left open without a request (the guard's reference)",
+                       direct["requests"] == 2 and not direct["unused left open"], direct))
+        # Behind the proxy the second connection is ready before it is given
+        # up, so there is one to close.
+        checks.append((f"{what}, behind the proxy: the one without a request is closed",
+                       (seen := await unused_connections(proxied=True))
+                       == {"requests": 2, "unused": 1, "unused left open": 0}, seen))
     finally:
         address.close()
 

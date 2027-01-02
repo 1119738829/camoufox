@@ -1,29 +1,8 @@
-diff --git a/gfx/gl/GLContextProviderEGL.cpp b/gfx/gl/GLContextProviderEGL.cpp
-index 728fa98..8ebf975 100644
---- a/gfx/gl/GLContextProviderEGL.cpp
-+++ b/gfx/gl/GLContextProviderEGL.cpp
-@@ -912,6 +912,16 @@ bool CreateConfig(EglDisplay& aEgl, EGLConfig* aConfig, int32_t aDepth,
-       return false;
-   }
- 
-+#ifdef MOZ_WIDGET_GTK
-+  // Camoucat: a headless browser with no windowing system renders offscreen
-+  // (RenderCompositorHeadlessGL) on an EGL device display, whose configs
-+  // have pbuffer surfaces only; no window surface can exist there.
-+  if (gfxPlatform::IsHeadless() && !gdk_display_get_default()) {
-+    MOZ_ASSERT(attribs[0] == LOCAL_EGL_SURFACE_TYPE);
-+    attribs[1] = LOCAL_EGL_PBUFFER_BIT;
-+  }
-+#endif
-+
-   if (aUseGles) {
-     attribs.push_back(LOCAL_EGL_RENDERABLE_TYPE);
-     attribs.push_back(LOCAL_EGL_OPENGL_ES2_BIT);
 diff --git a/gfx/thebes/gfxPlatform.cpp b/gfx/thebes/gfxPlatform.cpp
-index 9385c82..443aa4b 100644
+index 8d83cab8f9..fe2e82bdda 100644
 --- a/gfx/thebes/gfxPlatform.cpp
 +++ b/gfx/thebes/gfxPlatform.cpp
-@@ -2385,7 +2385,25 @@ void gfxPlatform::InitCompositorAccelerationPrefs() {
+@@ -2419,7 +2419,25 @@ void gfxPlatform::InitCompositorAccelerationPrefs() {
                           "Acceleration blocked by safe-mode",
                           "FEATURE_FAILURE_COMP_SAFEMODE"_ns);
    }
@@ -50,7 +29,7 @@ index 9385c82..443aa4b 100644
      feature.ForceDisable(FeatureStatus::Blocked,
                           "Acceleration blocked by headless mode",
                           "FEATURE_FAILURE_COMP_HEADLESSMODE"_ns);
-@@ -4003,7 +4021,7 @@ bool gfxPlatform::FallbackFromAcceleration(FeatureStatus aStatus,
+@@ -4105,7 +4123,7 @@ bool gfxPlatform::FallbackFromAcceleration(FeatureStatus aStatus,
         !StaticPrefs::gfx_canvas_accelerated_allow_in_parent_AtStartup()) ||
        (gfxVars::AllowWebGPU() &&
         !StaticPrefs::dom_webgpu_allow_in_parent_AtStartup()) ||
@@ -59,7 +38,7 @@ index 9385c82..443aa4b 100644
         !StaticPrefs::webgl_allow_in_parent_AtStartup())) {
      // Because content has a lot of control over inputs to remote canvas, we
      // try to disable it as part of our final fallback step before disabling
-@@ -4050,7 +4068,9 @@ void gfxPlatform::DisableAllCanvasForFallback(FeatureStatus aStatus,
+@@ -4152,7 +4170,9 @@ void gfxPlatform::DisableAllCanvasForFallback(FeatureStatus aStatus,
      gfxVars::SetAllowWebGPU(false);
    }
  
@@ -71,10 +50,10 @@ index 9385c82..443aa4b 100644
      gfxConfig::Disable(Feature::WEBGL, aStatus, aMessage, aFailureId);
      gfxVars::SetAllowWebGL(false);
 diff --git a/gfx/webrender_bindings/RenderCompositor.cpp b/gfx/webrender_bindings/RenderCompositor.cpp
-index ae078aa..2b40bde 100644
+index af1245480a..c09d8f7646 100644
 --- a/gfx/webrender_bindings/RenderCompositor.cpp
 +++ b/gfx/webrender_bindings/RenderCompositor.cpp
-@@ -26,6 +26,10 @@
+@@ -34,6 +34,10 @@
  #  include "mozilla/webrender/RenderCompositorEGL.h"
  #endif
  
@@ -85,7 +64,7 @@ index ae078aa..2b40bde 100644
  #ifdef MOZ_WAYLAND
  #  include "mozilla/webrender/RenderCompositorNative.h"
  #endif
-@@ -201,6 +205,13 @@ UniquePtr<RenderCompositor> RenderCompositor::Create(
+@@ -215,6 +219,13 @@ UniquePtr<RenderCompositor> RenderCompositor::Create(
      const RefPtr<widget::CompositorWidget>& aWidget, nsACString& aError) {
    if (aWidget->AsDelegate() &&
        aWidget->AsDelegate()->AsHeadlessCompositorWidget()) {
@@ -101,7 +80,7 @@ index ae078aa..2b40bde 100644
    }
 diff --git a/gfx/webrender_bindings/RenderCompositorHeadlessGL.cpp b/gfx/webrender_bindings/RenderCompositorHeadlessGL.cpp
 new file mode 100644
-index 0000000..799b919
+index 0000000000..0d3edc0896
 --- /dev/null
 +++ b/gfx/webrender_bindings/RenderCompositorHeadlessGL.cpp
 @@ -0,0 +1,223 @@
@@ -141,7 +120,7 @@ index 0000000..799b919
 +    return nullptr;
 +  }
 +  auto compositor =
-+      MakeUnique<RenderCompositorHeadlessGL>(aWidget, std::move(gl));
++      std::make_unique<RenderCompositorHeadlessGL>(aWidget, std::move(gl));
 +#ifdef XP_WIN
 +  if (!compositor->InitializeSyncObject(aError)) {
 +    return nullptr;
@@ -300,7 +279,7 @@ index 0000000..799b919
 +      gl::ReadPixelsIntoBuffer(mGL, map.GetData(), map.GetStride(), copySize,
 +                               gfx::SurfaceFormat::B8G8R8A8);
 +      const int32_t stride = map.GetStride();
-+      UniquePtr<uint8_t[]> row = MakeUnique<uint8_t[]>(stride);
++      UniquePtr<uint8_t[]> row = std::make_unique<uint8_t[]>(stride);
 +      for (int32_t y = 0; y < copySize.height / 2; y++) {
 +        uint8_t* top = map.GetData() + y * stride;
 +        uint8_t* bottom = map.GetData() + (copySize.height - 1 - y) * stride;
@@ -330,7 +309,7 @@ index 0000000..799b919
 +}  // namespace mozilla::wr
 diff --git a/gfx/webrender_bindings/RenderCompositorHeadlessGL.h b/gfx/webrender_bindings/RenderCompositorHeadlessGL.h
 new file mode 100644
-index 0000000..4958ae4
+index 0000000000..4958ae4091
 --- /dev/null
 +++ b/gfx/webrender_bindings/RenderCompositorHeadlessGL.h
 @@ -0,0 +1,62 @@
@@ -397,7 +376,7 @@ index 0000000..4958ae4
 +
 +#endif
 diff --git a/gfx/webrender_bindings/moz.build b/gfx/webrender_bindings/moz.build
-index 3310dc4..a457617 100644
+index cd54fc6fa7..5c3df88ed5 100644
 --- a/gfx/webrender_bindings/moz.build
 +++ b/gfx/webrender_bindings/moz.build
 @@ -61,6 +61,11 @@ if CONFIG["MOZ_WIDGET_TOOLKIT"] in ("cocoa", "uikit"):
@@ -413,10 +392,10 @@ index 3310dc4..a457617 100644
      EXPORTS.mozilla.webrender += [
          "RenderAndroidHardwareBufferTextureHost.h",
 diff --git a/security/sandbox/win/src/sandboxbroker/sandboxBroker.cpp b/security/sandbox/win/src/sandboxbroker/sandboxBroker.cpp
-index 74c0e54..7941def 100644
+index 456e57ac51..9902dbec99 100644
 --- a/security/sandbox/win/src/sandboxbroker/sandboxBroker.cpp
 +++ b/security/sandbox/win/src/sandboxbroker/sandboxBroker.cpp
-@@ -47,6 +47,7 @@
+@@ -50,6 +50,7 @@
  #include "nsString.h"
  #include "nsTArray.h"
  #include "nsTHashtable.h"
@@ -424,7 +403,7 @@ index 74c0e54..7941def 100644
  #include "sandbox/win/src/app_container.h"
  #include "sandbox/win/src/sandbox.h"
  #include "sandbox/win/src/security_level.h"
-@@ -1332,6 +1333,17 @@ void SandboxBroker::SetSecurityLevelForContentProcess(int32_t aSandboxLevel,
+@@ -1353,6 +1354,17 @@ void SandboxBroker::SetSecurityLevelForContentProcess(int32_t aSandboxLevel,
    }
  }
  
@@ -442,7 +421,7 @@ index 74c0e54..7941def 100644
  void SandboxBroker::SetSecurityLevelForGPUProcess(int32_t aSandboxLevel) {
    MOZ_RELEASE_ASSERT(mPolicy, "mPolicy must be set before this call.");
    MOZ_RELEASE_ASSERT(aSandboxLevel >= 1);
-@@ -1344,12 +1356,28 @@ void SandboxBroker::SetSecurityLevelForGPUProcess(int32_t aSandboxLevel) {
+@@ -1365,12 +1377,28 @@ void SandboxBroker::SetSecurityLevelForGPUProcess(int32_t aSandboxLevel) {
    sandbox::IntegrityLevel initialIntegrityLevel = sandbox::INTEGRITY_LEVEL_LOW;
    sandbox::IntegrityLevel delayedIntegrityLevel = sandbox::INTEGRITY_LEVEL_LOW;
  
@@ -472,7 +451,7 @@ index 74c0e54..7941def 100644
      uiExceptions |= JOB_OBJECT_UILIMIT_ALL;
    }
 diff --git a/widget/headless/HeadlessCompositorWidget.cpp b/widget/headless/HeadlessCompositorWidget.cpp
-index 2804831..a8ed004 100644
+index 2804831ec7..a8ed00436c 100644
 --- a/widget/headless/HeadlessCompositorWidget.cpp
 +++ b/widget/headless/HeadlessCompositorWidget.cpp
 @@ -32,6 +32,11 @@ void HeadlessCompositorWidget::SetSnapshotListener(HeadlessWidget::SnapshotListe
@@ -488,7 +467,7 @@ index 2804831..a8ed004 100644
      const LayoutDeviceIntRegion& aInvalidRegion) {
    if (!mDrawTarget)
 diff --git a/widget/headless/HeadlessCompositorWidget.h b/widget/headless/HeadlessCompositorWidget.h
-index 68e7eb1..de00a8f 100644
+index 68e7eb1518..de00a8ffce 100644
 --- a/widget/headless/HeadlessCompositorWidget.h
 +++ b/widget/headless/HeadlessCompositorWidget.h
 @@ -23,6 +23,9 @@ class HeadlessCompositorWidget : public CompositorWidget,
@@ -502,10 +481,10 @@ index 68e7eb1..de00a8f 100644
    // CompositorWidget Overrides
    already_AddRefed<gfx::DrawTarget> StartRemoteDrawingInRegion(
 diff --git a/widget/nsIWidget.cpp b/widget/nsIWidget.cpp
-index 3941130..794231c 100644
+index ad452cda7e..53880f9d26 100644
 --- a/widget/nsIWidget.cpp
 +++ b/widget/nsIWidget.cpp
-@@ -1477,7 +1477,14 @@ already_AddRefed<WebRenderLayerManager> nsIWidget::CreateCompositorSession(
+@@ -1852,7 +1852,14 @@ already_AddRefed<WebRenderLayerManager> nsIWidget::CreateCompositorSession(
      // software WebRender instead.
      bool supportsAcceleration = WidgetTypeSupportsAcceleration();
      bool enableSWWR = true;

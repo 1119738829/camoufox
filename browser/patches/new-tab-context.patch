@@ -1,9 +1,9 @@
 diff --git a/browser/components/tabbrowser/Tabbrowser.sys.mjs b/browser/components/tabbrowser/Tabbrowser.sys.mjs
-index 430e1137a1..e3fa21d228 100644
+index 6787ab6028..b4ff5c42ee 100644
 --- a/browser/components/tabbrowser/Tabbrowser.sys.mjs
 +++ b/browser/components/tabbrowser/Tabbrowser.sys.mjs
-@@ -741,6 +741,12 @@
-
+@@ -747,6 +747,12 @@ export class Tabbrowser {
+ 
      if (openWindowInfo) {
        userContextId = openWindowInfo.originAttributes.userContextId;
 +    } else if (
@@ -13,9 +13,9 @@ index 430e1137a1..e3fa21d228 100644
 +    ) {
 +      userContextId = extraOptions.getPropertyAsUint32("inheritedUserContextId");
      }
-
+ 
      let remoteTypeOptions = { window: this.documentGlobal, userContextId };
-@@ -3858,7 +3864,7 @@
+@@ -3860,7 +3866,7 @@ export class Tabbrowser {
        triggeringPrincipal,
        userContextId,
        policyContainer,
@@ -24,11 +24,10 @@ index 430e1137a1..e3fa21d228 100644
        insertTab = true,
        globalHistoryOptions,
        triggeringRemoteType,
-@@ -3911,6 +3917,20 @@
-       (openerBrowser && this.getTabForBrowser(openerBrowser)) ||
+@@ -3914,6 +3920,20 @@ export class Tabbrowser {
        (relatedToCurrent && this.selectedTab) ||
        null;
-+
+ 
 +    // Restoring or moving a tab explicitly skips the load. Choose a container
 +    // for new tabs before applying the same default to lazy background tabs.
 +    if (
@@ -42,14 +41,15 @@ index 430e1137a1..e3fa21d228 100644
 +    if (skipLoad === undefined) {
 +      skipLoad = createLazyBrowser;
 +    }
-
++
      // When overflowing, new tabs are scrolled into view smoothly, which
-     // doesn't go well together with the width transition. So we skip the
+     // doesn't go well together with the width and height transitions. So we
+     // skip the transition in that case.
 diff --git a/browser/modules/BrowserWindowTracker.sys.mjs b/browser/modules/BrowserWindowTracker.sys.mjs
 index d90f63e373..146a60b621 100644
 --- a/browser/modules/BrowserWindowTracker.sys.mjs
 +++ b/browser/modules/BrowserWindowTracker.sys.mjs
-@@ -371,6 +371,27 @@
+@@ -371,6 +371,27 @@ export const BrowserWindowTracker = {
          Ci.nsISupportsString
        );
        args.data = loadURIString;
@@ -75,16 +75,16 @@ index d90f63e373..146a60b621 100644
 +        }
 +      }
      }
-
+ 
      if (remote) {
 diff --git a/browser/modules/URILoadingHelper.sys.mjs b/browser/modules/URILoadingHelper.sys.mjs
-index 6f88bf621d..6a9c73e438 100644
+index a809517f28..eca6ea5534 100644
 --- a/browser/modules/URILoadingHelper.sys.mjs
 +++ b/browser/modules/URILoadingHelper.sys.mjs
-@@ -542,6 +542,22 @@
+@@ -552,6 +552,22 @@ export const URILoadingHelper = {
        forceNonPrivate
      );
-
+ 
 +    // A window load needs its container before the principals are adjusted.
 +    // The link's source can be a background tab in a different container.
 +    if (
@@ -102,5 +102,5 @@ index 6f88bf621d..6a9c73e438 100644
 +    }
 +
      updatePrincipals(w, params);
-
+ 
      if (where == "chromeless") {

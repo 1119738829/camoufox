@@ -28,8 +28,8 @@ What PASS means:
       for: their associations are let go at once, and not kept for ever;
     * a relay that is granted and lost, with the timer of another request to
       the host due as the lost connection is let go: the browser lives;
-    * with no proxy, a burst whose QUIC an origin refuses is paced as Firefox
-      paces it.
+    * with no proxy, a burst whose QUIC an origin refuses is served over TCP
+      within half a second, as Firefox serves it.
 
     python browser/tests/playwright/patches/http3-socks5-no-relay.py
 """
@@ -337,7 +337,8 @@ async def main() -> int:
                 # rest. One sent to QUIC while it waited its turn lost it, and
                 # started over TCP when the refused connections were gone. The
                 # first burst shows it, as Firefox paces no other after that.
-                # With no proxy Firefox's pacing is left as it is.
+                # With no proxy Firefox's own timer, which it starts for such a
+                # request since bug 2072290, puts it on TCP.
                 page = await (await browser.new_context()).new_page()
                 await page.goto(urls(plain[:1], tcp)[0])
                 await asyncio.to_thread(chrome, f"Services.prefs.setIntPref('{PACED}', 1); return 1;")
@@ -350,10 +351,8 @@ async def main() -> int:
                 proxy.now = None
                 slowest = max((t for t in took if not isinstance(t, str)), default=GIVE_UP_SECONDS)
                 if given == "nothing":
-                    # Until the connections the refused ones left behind are gone,
-                    # which takes 0.9 s.
-                    check("QUIC refused, paced: held back as in Firefox, and served",
-                          all(not isinstance(t, str) for t in took) and slowest > REFUSED_SECONDS, f"{slowest:.2f} s")
+                    check(f"QUIC refused, paced: requests take at most {REFUSED_SECONDS} s, as in Firefox",
+                          all(not isinstance(t, str) and t <= REFUSED_SECONDS for t in took), f"{slowest:.2f} s")
                     return
                 check(f"refuse, paced: requests take at most {REFUSED_SECONDS} s",
                       all(not isinstance(t, str) and t <= REFUSED_SECONDS for t in took), f"{slowest:.2f} s")

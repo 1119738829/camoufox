@@ -194,8 +194,9 @@ association is the one WebRTC uses (`mozilla::net::Socks5UdpAssociation`).
   connection the record names is tried first, and another is started beside it
   each time the newest has gone 50 ms without connecting
   (`network.http.happy_eyeballs_connection_attempt_delay`, doubling with every
-  attempt in progress). Firefox turns this off behind any proxy; Camoucat keeps
-  it for a SOCKS5 proxy that is given addresses.
+  attempt in progress). Behind a proxy Firefox does this only with
+  `network.http.happy_eyeballs_proxy_enabled`, which is false in a release;
+  Camoucat does it for a SOCKS5 proxy that is given addresses.
 - **That race runs on the exit's clock.** Behind the proxy an attempt sends
   nothing until the proxy has been asked for it, and its answer crosses the
   proxy: a QUIC attempt waits for its association, a TCP one for the SOCKS
@@ -351,5 +352,5 @@ For the claim "a Firefox at the exit" to hold, a SOCKS5 proxy has to:
   connection takes three probe timeouts to close, and TCP is raced meanwhile.
 - Datagrams to a relay are sent one per system call. Nothing past the browser's
   own machine sees that.
-- Path MTU discovery is off in Firefox 159 (`network.http.http3.pmtud`). If
+- Path MTU discovery is off in Firefox 162 (`network.http.http3.pmtud`). If
   Mozilla turns it on, probes would measure the path through the relay.

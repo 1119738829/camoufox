@@ -39,7 +39,6 @@ from _chaos import (
     BROWSER,
     FORKSERVER,
     RDD,
-    SOCKET_PROCESS,
     WEB_CONTENT,
     WEB_EXTENSIONS,
     driver_process,
@@ -104,7 +103,7 @@ async def a_page(browser):
 async def test_browser_sigkill_does_not_hang_or_leak(binary, psutil_mod, leak_check):
     """The OOM killer's favourite target.
 
-    Everything below camoucat-bin -- Socket Process, forkserver, content -- must
+    Everything below camoucat-bin -- forkserver, content, RDD -- must
     go with it, and the driver must not be left holding a connection to a
     process that no longer exists.
     """
@@ -198,12 +197,39 @@ async def test_one_contexts_content_crash_leaves_the_other_alone(binary, psutil_
     leak_check.assert_clean()
 
 
-async def test_socket_process_sigkill_does_not_hang(binary, psutil_mod, leak_check):
-    """Firefox's networking process. Losing it must not wedge teardown."""
+async def test_networking_process_sigkill_does_not_hang(binary, psutil_mod, leak_check):
+    """The process that does the networking, killed with a request on the wire.
+
+    That is the browser itself since Firefox 162 removed the socket process
+    (bug 2077172), so the victim is whichever process holds the connection.
+    Neither the request nor the teardown may wait for the answer.
+    """
+    asked = asyncio.Event()
+
+    async def never_answer(reader, writer):
+        await reader.readline()
+        asked.set()
+        await reader.read()  # until the connection is gone
+        writer.close()
+
+    server = await asyncio.start_server(never_answer, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
     manager, browser = await open_browser(binary)
-    await a_page(browser)
-    sigkill(psutil_mod, SOCKET_PROCESS)
-    await teardown(manager, "teardown after the socket process was killed")
+    _, page = await a_page(browser)
+    request = asyncio.create_task(page.goto(f"http://127.0.0.1:{port}/", timeout=0))
+    await asyncio.wait_for(asked.wait(), 30)
+
+    owners = [p for p in descendants(psutil_mod)
+              if any(c.raddr and c.raddr.port == port for c in p.net_connections(kind="tcp"))]
+    assert len(owners) == 1, f"{owners} hold the page's connection, expected one process"
+    owners[0].kill()
+
+    (outcome,) = await bounded(
+        asyncio.gather(request, return_exceptions=True), 45, "a request whose networking process was killed")
+    assert isinstance(outcome, Exception), f"the request returned {outcome} with no answer sent"
+    await teardown(manager, "teardown after the networking process was killed")
+    server.close()
+    await server.wait_closed()
     leak_check.assert_clean()
 
 

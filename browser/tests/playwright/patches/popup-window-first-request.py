@@ -1,6 +1,7 @@
 r"""
 A popup opened as a new window is driven from its first request: the
-context's routes, request events, init scripts and offline state all reach it.
+context's routes, request events, init scripts, offline state and language all
+reach it.
 
 A page's
 
@@ -16,6 +17,11 @@ Each popup here is opened by a click, as a page's would be. With a route that
 serves a host that does not exist, every popup's document must reach the
 route, raise a request event and run the context's init script. With the
 context offline, a local server must never see a popup's request.
+
+A page can read its popup before Juggler has heard of it, and only the parent
+process can set a page's language (Firefox bug 2090762). So a popup starts with
+its opener's (popup-language-override.patch): read in the statement after
+window.open(), it is the context's, not the browser's own.
 
     python browser/tests/playwright/patches/popup-window-first-request.py
 """
@@ -38,6 +44,16 @@ OPENER = (
     f"onclick=\"window.open('/popup?' + Date.now(), '_blank', '{FEATURES}')\">open</button>"
 )
 POPUP = "<!doctype html><title>popup</title>"
+LANGUAGE = "tr-TR"
+LANGUAGE_ROUNDS = 20
+# Opened by the page's own script: an isolated world may not read the popup.
+LANGUAGE_READER = (
+    "<!doctype html><title>reader</title><script>"
+    "const read = features => { const popup = window.open('/popup', '_blank', features); "
+    "const language = popup.navigator.language; popup.close(); return language; }</script>"
+    + "".join(f"<button id={name} onclick=\"this.textContent = read('{features}')\">open</button>"
+              for name, features in (("window", FEATURES), ("tab", "")))
+)
 
 
 async def routed(context, page):
@@ -82,11 +98,28 @@ async def offline_leaks(browser, origin):
     await context.close()
 
 
+async def popup_languages(browser, origin):
+    """What a page reads as the language of the popups it has just opened, in
+    a window and in a tab, and as its own."""
+    context = await browser.new_context(locale=LANGUAGE)
+    page = await context.new_page()
+    await page.goto(origin + "/language")
+    read = set()
+    for _ in range(LANGUAGE_ROUNDS):
+        for button in ("#window", "#tab"):
+            await page.click(button)
+            read.add(await page.text_content(button))
+    own = await page.evaluate("navigator.language")
+    await context.close()
+    return own, read
+
+
 def start_server(seen):
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
             seen.append(self.path)
-            body = (POPUP if self.path.startswith("/popup") else OPENER).encode()
+            body = (POPUP if self.path.startswith("/popup") else
+                    LANGUAGE_READER if self.path == "/language" else OPENER).encode()
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
             self.send_header("Content-Length", str(len(body)))
@@ -112,16 +145,20 @@ async def probe():
             page = await context.new_page()
             counts = await routed(context, page)
             await context.close()
-            await offline_leaks(browser, f"http://127.0.0.1:{server.server_address[1]}")
+            origin = f"http://127.0.0.1:{server.server_address[1]}"
+            await offline_leaks(browser, origin)
+            leaked = sum(p.startswith("/popup") for p in seen)
+            languages = await popup_languages(browser, origin)
     finally:
         server.shutdown()
-    return counts, sum(p.startswith("/popup") for p in seen)
+    return counts, leaked, languages
 
 
 def main() -> int:
-    (popups, requests, initialized), leaked = asyncio.run(probe())
+    (popups, requests, initialized), leaked, (own, languages) = asyncio.run(probe())
     print(f"{ROUNDS} window popups: {popups} reached the route, {requests} raised a request event, "
-          f"{initialized} ran the init script; offline, {leaked} of {OFFLINE_ROUNDS} reached the server")
+          f"{initialized} ran the init script; offline, {leaked} of {OFFLINE_ROUNDS} reached the server; "
+          f"new popups of a {own} page read {sorted(languages)}")
     failures = []
     if popups != ROUNDS:
         failures.append(f"{ROUNDS - popups} popup documents bypassed the context's route")
@@ -131,6 +168,10 @@ def main() -> int:
         failures.append(f"{ROUNDS - initialized} popups did not run the context's init script")
     if leaked:
         failures.append(f"{leaked} popups reached the network from an offline context")
+    if own != LANGUAGE:
+        failures.append(f"the page's language is {own}, not the context's {LANGUAGE}: the popup check is vacuous")
+    if languages != {LANGUAGE}:
+        failures.append(f"new popups read {sorted(languages)}, not the context's {LANGUAGE}")
     for failure in failures:
         print(f"FAIL: {failure}")
     if failures:

@@ -1,6 +1,6 @@
 diff --git a/dom/events/ShortcutKeyDefinitionsWin.cpp b/dom/events/ShortcutKeyDefinitionsWin.cpp
 new file mode 100644
-index 0000000..aa0795c
+index 0000000000..aa0795c995
 --- /dev/null
 +++ b/dom/events/ShortcutKeyDefinitionsWin.cpp
 @@ -0,0 +1,27 @@
@@ -32,7 +32,7 @@ index 0000000..aa0795c
 +#undef XP_WIN
 +#pragma pop_macro("MOZ_WIDGET_GTK")
 diff --git a/dom/events/ShortcutKeys.cpp b/dom/events/ShortcutKeys.cpp
-index d2d1887..be320a8 100644
+index 0bd116df64..9c152e0f80 100644
 --- a/dom/events/ShortcutKeys.cpp
 +++ b/dom/events/ShortcutKeys.cpp
 @@ -9,6 +9,10 @@
@@ -46,9 +46,9 @@ index d2d1887..be320a8 100644
  namespace mozilla {
  
  NS_IMPL_ISUPPORTS(ShortcutKeys, nsIObserver);
-@@ -76,26 +80,33 @@ KeyEventHandler* ShortcutKeys::EnsureHandlers(HandlerType aType) {
+@@ -71,26 +75,33 @@ KeyEventHandler* ShortcutKeys::EnsureHandlers(HandlerType aType) {
    ShortcutKeyData* keyData;
-   KeyEventHandler** cache;
+   RefPtr<KeyEventHandler>* cache;
  
 +#ifdef MOZ_WIDGET_GTK
 +  static const bool sWindows = MaskConfig::GetBool("input:windowsKeyboard");
@@ -85,10 +85,10 @@ index d2d1887..be320a8 100644
    if (*cache) {
      return *cache;
 diff --git a/dom/events/ShortcutKeys.h b/dom/events/ShortcutKeys.h
-index 51d844b..365f6ab 100644
+index 79720b7ecc..279d7676be 100644
 --- a/dom/events/ShortcutKeys.h
 +++ b/dom/events/ShortcutKeys.h
-@@ -57,6 +57,13 @@ class ShortcutKeys : public nsIObserver {
+@@ -58,6 +58,13 @@ class ShortcutKeys : public nsIObserver {
    static ShortcutKeyData sEditorHandlers[];
    static ShortcutKeyData sInputHandlers[];
    static ShortcutKeyData sTextAreaHandlers[];
@@ -101,9 +101,9 @@ index 51d844b..365f6ab 100644
 +#endif
  
    // Cached event handlers generated from the above data.
-   KeyEventHandler* mBrowserHandlers;
+   RefPtr<KeyEventHandler> mBrowserHandlers;
 diff --git a/dom/events/moz.build b/dom/events/moz.build
-index 742228f..853fc3f 100644
+index 962403e6a4..83d4f97d4e 100644
 --- a/dom/events/moz.build
 +++ b/dom/events/moz.build
 @@ -172,6 +172,11 @@ SOURCES += [
@@ -119,7 +119,7 @@ index 742228f..853fc3f 100644
      UNIFIED_SOURCES += ["SpeechRecognitionErrorEvent.cpp"]
  
 diff --git a/editor/libeditor/EditorBase.cpp b/editor/libeditor/EditorBase.cpp
-index 3573aae..496b6f0 100644
+index 4705f1a881..d0f06133b0 100644
 --- a/editor/libeditor/EditorBase.cpp
 +++ b/editor/libeditor/EditorBase.cpp
 @@ -136,6 +136,7 @@
@@ -151,7 +151,7 @@ index 3573aae..496b6f0 100644
        mNewlineHandling > nsIEditor::eNewlinesStripSurroundingWhitespace) {
      mNewlineHandling = nsIEditor::eNewlinesPasteToFirst;
 diff --git a/editor/libeditor/moz.build b/editor/libeditor/moz.build
-index f882924..a3f5612 100644
+index 1d5587574b..0b57318fb5 100644
 --- a/editor/libeditor/moz.build
 +++ b/editor/libeditor/moz.build
 @@ -99,6 +99,9 @@ LOCAL_INCLUDES += [
@@ -165,7 +165,7 @@ index f882924..a3f5612 100644
  
  FINAL_LIBRARY = "xul"
 diff --git a/widget/gtk/NativeKeyBindings.cpp b/widget/gtk/NativeKeyBindings.cpp
-index cd8909e..6db0d58 100644
+index cd8909ee16..6db0d58cec 100644
 --- a/widget/gtk/NativeKeyBindings.cpp
 +++ b/widget/gtk/NativeKeyBindings.cpp
 @@ -9,6 +9,7 @@
@@ -212,10 +212,10 @@ index cd8909e..6db0d58 100644
    }
  
 diff --git a/widget/gtk/moz.build b/widget/gtk/moz.build
-index f7c7145..7313dc6 100644
+index 375d8f97d6..8061b306c5 100644
 --- a/widget/gtk/moz.build
 +++ b/widget/gtk/moz.build
-@@ -172,6 +172,9 @@ LOCAL_INCLUDES += [
+@@ -193,6 +193,9 @@ LOCAL_INCLUDES += [
      "/widget/x11",
  ]
  
@@ -226,7 +226,7 @@ index f7c7145..7313dc6 100644
  if not CONFIG["MOZ_SYSTEM_GBM"]:
      LOCAL_INCLUDES += [
 diff --git a/widget/gtk/nsGtkKeyUtils.cpp b/widget/gtk/nsGtkKeyUtils.cpp
-index 3510ee8..4d13e80 100644
+index 3510ee87fd..4d13e8056f 100644
 --- a/widget/gtk/nsGtkKeyUtils.cpp
 +++ b/widget/gtk/nsGtkKeyUtils.cpp
 @@ -19,6 +19,7 @@

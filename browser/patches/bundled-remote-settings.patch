@@ -1,8 +1,18 @@
 diff --git a/services/settings/Utils.sys.mjs b/services/settings/Utils.sys.mjs
-index 70f77c9fcb..6193e123e5 100644
+index 2da52f9719..2961055cb4 100644
 --- a/services/settings/Utils.sys.mjs
 +++ b/services/settings/Utils.sys.mjs
-@@ -105,10 +105,9 @@ function _isUndefined(value) {
+@@ -49,9 +49,6 @@ ChromeUtils.defineLazyGetter(lazy, "isRunningTests", () => {
+   return false;
+ });
+ 
+-const REMOTE_ACTIVITY_DISABLED =
+-  Services.env.get("MOZ_REMOTE_SETTINGS_DISABLED") === "1";
+-
+ // Overriding the server URL is normally disabled on Beta and Release channels,
+ // except under some conditions.
+ ChromeUtils.defineLazyGetter(lazy, "allowServerURL", () => {
+@@ -108,10 +105,9 @@ function _isUndefined(value) {
  
  export var Utils = {
    get SERVER_URL() {
@@ -16,10 +26,13 @@ index 70f77c9fcb..6193e123e5 100644
    },
  
    CHANGES_PATH: "/buckets/monitor/collections/changes/changeset",
-@@ -119,13 +118,9 @@ export var Utils = {
+@@ -122,16 +118,9 @@ export var Utils = {
    log,
  
    get shouldSkipRemoteActivity() {
+-    if (REMOTE_ACTIVITY_DISABLED) {
+-      return true;
+-    }
 -    if (
 -      (lazy.isRunningTests || Cu.isInAutomation) &&
 -      this.SERVER_URL == "data:,#remote-settings-dummy/v1"
@@ -33,7 +46,7 @@ index 70f77c9fcb..6193e123e5 100644
    },
  
    get CERT_CHAIN_ROOT_IDENTIFIER() {
-@@ -149,11 +144,8 @@ export var Utils = {
+@@ -155,11 +144,8 @@ export var Utils = {
    },
  
    get LOAD_DUMPS() {
@@ -48,7 +61,7 @@ index 70f77c9fcb..6193e123e5 100644
  
    get PREVIEW_MODE() {
 diff --git a/services/settings/dumps/main/moz.build b/services/settings/dumps/main/moz.build
-index 88e740b90e..398cfe6556 100644
+index 2fc8928278..ee3967a864 100644
 --- a/services/settings/dumps/main/moz.build
 +++ b/services/settings/dumps/main/moz.build
 @@ -45,6 +45,21 @@ FINAL_TARGET_FILES.defaults.settings.main += [
@@ -74,7 +87,7 @@ index 88e740b90e..398cfe6556 100644
          "search-config-icons/001500a9-1a6c-3f5a-ba15-a5f5a075d256",
          "search-config-icons/001500a9-1a6c-3f5a-ba15-a5f5a075d256.meta.json",
 diff --git a/services/settings/remote-settings.sys.mjs b/services/settings/remote-settings.sys.mjs
-index b180cfc850..9dfd178d9e 100644
+index 685b9c1c1a..4ea3b558d7 100644
 --- a/services/settings/remote-settings.sys.mjs
 +++ b/services/settings/remote-settings.sys.mjs
 @@ -745,6 +745,10 @@ function remoteSettingsFunction() {
@@ -89,7 +102,7 @@ index b180cfc850..9dfd178d9e 100644
      // When we start on a new profile there will be no ETag stored.
      // Use an arbitrary ETag that is guaranteed not to occur.
 diff --git a/toolkit/components/url-classifier/UrlClassifierRemoteSettingsService.sys.mjs b/toolkit/components/url-classifier/UrlClassifierRemoteSettingsService.sys.mjs
-index d38a7141b5..fcf11500ed 100644
+index d38a7141b5..1dd1dfe966 100644
 --- a/toolkit/components/url-classifier/UrlClassifierRemoteSettingsService.sys.mjs
 +++ b/toolkit/components/url-classifier/UrlClassifierRemoteSettingsService.sys.mjs
 @@ -96,7 +96,8 @@ UrlClassifierRemoteSettingsService.prototype = {

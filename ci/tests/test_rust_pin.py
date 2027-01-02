@@ -71,6 +71,35 @@ def test_a_plain_alias_counts_too(tmp_path):
     assert mozilla_rust_version(_tree(tmp_path, text)) == "1.90.0"
 
 
+def test_an_alias_in_a_list_counts_too(tmp_path):
+    # Firefox 162 lists the aliases of a toolchain that has several.
+    text = RUST_YML.replace("""\
+                toolchains: null
+                default: linux64-rust
+""", """\
+                toolchains:
+                    - linux64-rust-base
+                default:
+                    - linux64-rust-base
+                    - linux64-rust
+                    - linux64-rust-toolchain
+""")
+    # One that only the toolchains project aliases so is not a candidate.
+    text += """
+linux64-rust-1.99:
+    run:
+        arguments: [
+            '--channel', '1.99.0',
+        ]
+        toolchain-alias:
+            by-project:
+                toolchains:
+                    - linux64-rust
+                default: linux64-rust-next
+"""
+    assert mozilla_rust_version(_tree(tmp_path, text)) == "1.95.0"
+
+
 @pytest.mark.parametrize("text", [
     RUST_YML.replace("default: linux64-rust\n", "default: linux64-rust-next\n"),
     RUST_YML.replace("toolchain-alias: linux64-rust-base", "toolchain-alias: linux64-rust"),
