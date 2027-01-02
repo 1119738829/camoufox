@@ -180,9 +180,9 @@ association is the one WebRTC uses (`mozilla::net::Socks5UdpAssociation`).
   and none to migrate to. The handshake starts when the relay is granted, so a
   slow proxy delays it rather than losing its first packets.
 - **Which race decides between QUIC and TCP** follows Firefox's own
-  `network.http.happy_eyeballs_enabled`. Camoucat leaves the pref at the value
-  compiled into Firefox, false; Mozilla turns it on for release profiles by a
-  rollout. Where it is false, Firefox's older timers decide: QUIC gets 50 ms
+  `network.http.happy_eyeballs_enabled`. It is false as compiled into Firefox;
+  Mozilla turns it on for release profiles by a rollout, and `camoucat.cfg`
+  does the same. Where it is false, Firefox's older timers decide: QUIC gets 50 ms
   from an HTTPS record (`network.dns.httpssvc.http3_fast_fallback_timeout`) or
   100 ms from Alt-Svc (`network.http.http3.backup_timer_delay`) before TCP is
   started too. Behind the proxy a timer that runs out starts again for the

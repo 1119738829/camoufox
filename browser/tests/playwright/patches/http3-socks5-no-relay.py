@@ -337,8 +337,8 @@ async def main() -> int:
                 # rest. One sent to QUIC while it waited its turn lost it, and
                 # started over TCP when the refused connections were gone. The
                 # first burst shows it, as Firefox paces no other after that.
-                # With no proxy Firefox's own timer, which it starts for such a
-                # request since bug 2072290, puts it on TCP.
+                # With no proxy Happy Eyeballs puts it on TCP, as the older timer
+                # does since bug 2072290.
                 page = await (await browser.new_context()).new_page()
                 await page.goto(urls(plain[:1], tcp)[0])
                 await asyncio.to_thread(chrome, f"Services.prefs.setIntPref('{PACED}', 1); return 1;")
