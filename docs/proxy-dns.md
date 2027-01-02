@@ -180,9 +180,9 @@ association is the one WebRTC uses (`mozilla::net::Socks5UdpAssociation`).
   and none to migrate to. The handshake starts when the relay is granted, so a
   slow proxy delays it rather than losing its first packets.
 - **Which race decides between QUIC and TCP** follows Firefox's own
-  `network.http.happy_eyeballs_enabled`. Camoucat leaves the pref at the value
-  compiled into Firefox, false; Mozilla turns it on for release profiles by a
-  rollout. Where it is false, Firefox's older timers decide: QUIC gets 50 ms
+  `network.http.happy_eyeballs_enabled`. It is false as compiled into Firefox;
+  Mozilla turns it on for release profiles by a rollout, and `camoucat.cfg`
+  does the same. Where it is false, Firefox's older timers decide: QUIC gets 50 ms
   from an HTTPS record (`network.dns.httpssvc.http3_fast_fallback_timeout`) or
   100 ms from Alt-Svc (`network.http.http3.backup_timer_delay`) before TCP is
   started too. Behind the proxy a timer that runs out starts again for the
@@ -194,8 +194,9 @@ association is the one WebRTC uses (`mozilla::net::Socks5UdpAssociation`).
   connection the record names is tried first, and another is started beside it
   each time the newest has gone 50 ms without connecting
   (`network.http.happy_eyeballs_connection_attempt_delay`, doubling with every
-  attempt in progress). Firefox turns this off behind any proxy; Camoucat keeps
-  it for a SOCKS5 proxy that is given addresses.
+  attempt in progress). Behind a proxy Firefox does this only with
+  `network.http.happy_eyeballs_proxy_enabled`, which is false in a release;
+  Camoucat does it for a SOCKS5 proxy that is given addresses.
 - **That race runs on the exit's clock.** Behind the proxy an attempt sends
   nothing until the proxy has been asked for it, and its answer crosses the
   proxy: a QUIC attempt waits for its association, a TCP one for the SOCKS
@@ -351,5 +352,5 @@ For the claim "a Firefox at the exit" to hold, a SOCKS5 proxy has to:
   connection takes three probe timeouts to close, and TCP is raced meanwhile.
 - Datagrams to a relay are sent one per system call. Nothing past the browser's
   own machine sees that.
-- Path MTU discovery is off in Firefox 159 (`network.http.http3.pmtud`). If
+- Path MTU discovery is off in Firefox 162 (`network.http.http3.pmtud`). If
   Mozilla turns it on, probes would measure the path through the relay.

@@ -1,6 +1,6 @@
 diff --git a/widget/ClaimedWindowFrame.h b/widget/ClaimedWindowFrame.h
 new file mode 100644
-index 0000000..c43f226
+index 0000000000..c43f226f28
 --- /dev/null
 +++ b/widget/ClaimedWindowFrame.h
 @@ -0,0 +1,154 @@
@@ -158,30 +158,52 @@ index 0000000..c43f226
 +}  // namespace mozilla::widget
 +
 +#endif  // mozilla_widget_ClaimedWindowFrame_h
-diff --git a/widget/headless/HeadlessLookAndFeelGTK.cpp b/widget/headless/HeadlessLookAndFeelGTK.cpp
-index d6e94f0..c7319cc 100644
---- a/widget/headless/HeadlessLookAndFeelGTK.cpp
-+++ b/widget/headless/HeadlessLookAndFeelGTK.cpp
-@@ -128,7 +128,16 @@ nsresult HeadlessLookAndFeel::NativeGetInt(IntID aID, int32_t& aResult) {
-       aResult = 1;
-       break;
-     case IntID::GTKCSDAvailable:
--      aResult = 0;
-+      // Camoucat: no window manager draws a headless window a titlebar, so
-+      // the browser draws its tabs in it, as it does in a real window on a
-+      // desktop with client-side decorations and on Windows and macOS.
-+      aResult = 1;
-+      break;
-+    case IntID::GTKThemeFamily:
-+      // Camoucat: Adwaita, the theme GTK uses when the desktop sets none.
-+      // With no theme family the toolbar draws a separator a real window
-+      // does not, and a page reads an innerHeight a pixel shorter.
-+      aResult = int32_t(StyleGtkThemeFamily::Adwaita);
-       break;
-     case IntID::GTKCSDMinimizeButton:
-       aResult = 0;
+diff --git a/widget/gtk/nsLookAndFeel.cpp b/widget/gtk/nsLookAndFeel.cpp
+index 3a9efeb263..a41d9a78fc 100644
+--- a/widget/gtk/nsLookAndFeel.cpp
++++ b/widget/gtk/nsLookAndFeel.cpp
+@@ -357,6 +357,10 @@ nsLookAndFeel::nsLookAndFeel() {
+ 
+   GtkSettings* settings = gtk_settings_get_default();
+   if (MOZ_UNLIKELY(!settings)) {
++    // Camoucat: no window manager draws a headless window a titlebar, so the
++    // browser draws its tabs in it, as it does in a real window on a desktop
++    // with client-side decorations and on Windows and macOS.
++    sCSDAvailable = true;
+     return;
+   }
+ 
+@@ -1172,8 +1176,9 @@ nsresult nsLookAndFeel::NativeGetInt(IntID aID, int32_t& aResult) {
+     }
+     case IntID::PanelAnimations:
+       aResult = [&]() -> bool {
+-        if (!sCSDAvailable) {
++        if (!sCSDAvailable || !gtk_settings_get_default()) {
+           // Disabled on systems without CSD, see bug 1385079.
++          // Camoucat: and in headless, whose CSD is only claimed.
+           return false;
+         }
+         if (GdkIsWaylandDisplay()) {
+@@ -1758,6 +1763,17 @@ void nsLookAndFeel::Initialize() {
+   GtkSettings* settings = gtk_settings_get_default();
+   if (MOZ_UNLIKELY(!settings)) {
+     NS_WARNING("EnsureInit: No settings");
++    // Camoucat: Adwaita, the theme GTK uses when the desktop sets none. With
++    // no theme family the toolbar draws a separator a real window does not, and
++    // a page reads an innerHeight a pixel shorter. The interface font's size
++    // and the close button set the toolbar's height too.
++    mSystemTheme.mFamily = ThemeFamily::Adwaita;
++    for (gfxFontStyle* style :
++         {&mSystemTheme.mDefaultFontStyle, &mSystemTheme.mButtonFontStyle,
++          &mSystemTheme.mFieldFontStyle, &mSystemTheme.mMenuFontStyle}) {
++      style->size = 14;
++    }
++    mCSDCloseButton = true;
+     return;
+   }
+   mIsHeadless = false;
 diff --git a/widget/headless/HeadlessWidget.cpp b/widget/headless/HeadlessWidget.cpp
-index 0979e7f..15e0006 100644
+index 52088d6c9e..00bbf6edeb 100644
 --- a/widget/headless/HeadlessWidget.cpp
 +++ b/widget/headless/HeadlessWidget.cpp
 @@ -4,6 +4,7 @@
@@ -281,7 +303,7 @@ index 0979e7f..15e0006 100644
        }
        break;
 diff --git a/widget/headless/HeadlessWidget.h b/widget/headless/HeadlessWidget.h
-index b9f4166..d8783d7 100644
+index b9f4166887..d8783d7b40 100644
 --- a/widget/headless/HeadlessWidget.h
 +++ b/widget/headless/HeadlessWidget.h
 @@ -69,6 +69,11 @@ class HeadlessWidget final : public nsIWidget {

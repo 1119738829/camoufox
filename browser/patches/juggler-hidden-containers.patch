@@ -1,0 +1,64 @@
+diff --git a/toolkit/components/contextualidentity/ContextualIdentityService.sys.mjs b/toolkit/components/contextualidentity/ContextualIdentityService.sys.mjs
+index a24a858709..67d2d1f4c3 100644
+--- a/toolkit/components/contextualidentity/ContextualIdentityService.sys.mjs
++++ b/toolkit/components/contextualidentity/ContextualIdentityService.sys.mjs
+@@ -109,6 +109,9 @@ _ContextualIdentityService.prototype = {
+   _path: null,
+   _saver: null,
+   _saverCallback: null,
++  // Camoucat: containers no part of the browser shows or lists. Juggler hides
++  // each context's, whose name and color a user's Firefox never has.
++  _hiddenUserContextIds: new Set(),
+ 
+   init(path) {
+     this._path = path;
+@@ -264,6 +267,10 @@ _ContextualIdentityService.prototype = {
+     return Cu.cloneInto(identity, {});
+   },
+ 
++  hide(userContextId) {
++    this._hiddenUserContextIds.add(userContextId);
++  },
++
+   createForPolicy(policyId) {
+     this.ensureDataReady();
+ 
+@@ -591,7 +598,9 @@ _ContextualIdentityService.prototype = {
+ 
+   getPublicUserContextIds() {
+     this.ensureDataReady();
+-    return this._store.publicUserContextIds();
++    return this._store
++      .publicUserContextIds()
++      .filter(id => !this._hiddenUserContextIds.has(id));
+   },
+ 
+   getPrivateUserContextIds() {
+@@ -604,6 +613,9 @@ _ContextualIdentityService.prototype = {
+     return Cu.cloneInto(
+       this._store
+         .publicIdentities()
++        .filter(
++          container => !this._hiddenUserContextIds.has(container.userContextId)
++        )
+         .map(container => this._toIdentity(container)),
+       {}
+     );
+@@ -621,7 +633,7 @@ _ContextualIdentityService.prototype = {
+     this.ensureDataReady();
+ 
+     const id = this._containerId(userContextId);
+-    if (id == null) {
++    if (id == null || this._hiddenUserContextIds.has(id)) {
+       return undefined;
+     }
+ 
+@@ -645,7 +657,7 @@ _ContextualIdentityService.prototype = {
+     this.ensureDataReady();
+ 
+     const id = this._containerId(userContextId);
+-    if (id == null) {
++    if (id == null || this._hiddenUserContextIds.has(id)) {
+       return "";
+     }
+ 

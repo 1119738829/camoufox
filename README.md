@@ -20,6 +20,8 @@
 > [!NOTE]
 > **All of the latest documentation is available at [camoubrowser.com](https://camoubrowser.com).**
 
+Camoucat is an independent open-source project and is not officially associated with, affiliated with, or endorsed by Mozilla.
+
 ---
 
 # Sponsors

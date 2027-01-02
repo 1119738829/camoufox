@@ -144,18 +144,6 @@ function belongsToPage(loadInfo) {
   return !!principal && !principal.isSystemPrincipal;
 }
 
-// Camoucat: every juggler browser context is a Firefox container. A PUBLIC
-// container renders its name ("JUGGLER <id>") and colour in the URL bar and the
-// tab strip -- a visible automation cue a real Firefox never shows. The
-// userContextId (not the public flag) is what isolates cookies and storage, so
-// keep the identity but mark it non-public: tabbrowser's indicator and the
-// container menus only render public identities. ContextualIdentityService.remove()
-// only deletes public identities, so flip the flag back before removing.
-function setIdentityPublic(userContextId, isPublic) {
-  const record = (ContextualIdentityService._identities || []).find(i => i.userContextId == userContextId);
-  if (record)
-    record.public = isPublic;
-}
 const HUNDRED_YEARS = 60 * 60 * 24 * 365 * 100;
 
 // Capture rate for the compositor-backed screencast. Playwright muxes at 25fps
@@ -299,12 +287,10 @@ export class TargetRegistry {
       recordProxied('browser');
 
     // Cleanup containers from previous runs (if any)
-    ContextualIdentityService.ensureDataReady();
-    const staleIds = (ContextualIdentityService._identities || [])
+    const staleIds = ContextualIdentityService.getPublicIdentities()
         .filter(identity => identity.name && identity.name.startsWith(IDENTITY_NAME))
         .map(identity => identity.userContextId);
     for (const userContextId of staleIds) {
-      setIdentityPublic(userContextId, true);
       ContextualIdentityService.remove(userContextId);
       ContextualIdentityService.closeContainerTabs(userContextId);
     }
@@ -1053,6 +1039,7 @@ export class PageTarget {
     this.updateTouchOverride(browsingContext);
     this.updateUserAgent(browsingContext);
     this.updatePlatform(browsingContext);
+    this.updateLanguageOverride(browsingContext);
     this.updateDPPXOverride(browsingContext);
     this.updateMobileEmulation(browsingContext);
     this.updateZoom(browsingContext);
@@ -1097,6 +1084,12 @@ export class PageTarget {
 
   updatePlatform(browsingContext = undefined) {
     (browsingContext || this._linkedBrowser.browsingContext).customPlatform = this._browserContext.defaultPlatform;
+  }
+
+  // Camoucat: what navigator.language and Accept-Language read. Firefox takes
+  // it from the parent process only.
+  updateLanguageOverride(browsingContext = undefined) {
+    (browsingContext || this._linkedBrowser.browsingContext).languageOverride = this._browserContext.crossProcessCookie.settings.locale || '';
   }
 
   updateDPPXOverride(browsingContext = undefined) {
@@ -1662,7 +1655,10 @@ class BrowserContext {
     if (browserContextId !== undefined) {
       const identity = ContextualIdentityService.create(IDENTITY_NAME + browserContextId);
       this.userContextId = identity.userContextId;
-      setIdentityPublic(this.userContextId, false);
+      // Camoucat: a container shows its name ("JUGGLER <id>") and color in the
+      // URL bar and the tab strip, a visible automation cue a real Firefox
+      // never shows. Its userContextId is what isolates cookies and storage.
+      ContextualIdentityService.hide(this.userContextId);
     }
     this._principals = [];
     // Maps origins to the permission lists.
@@ -1731,7 +1727,6 @@ class BrowserContext {
   async destroy() {
     this.closing = true;
     if (this.userContextId !== 0) {
-      setIdentityPublic(this.userContextId, true);
       ContextualIdentityService.remove(this.userContextId);
       for (const page of this.pages)
         page.close();
@@ -1844,6 +1839,17 @@ class BrowserContext {
     this.crossProcessCookie.settings[name] = value;
     this._updateCrossProcessCookie();
     await Promise.all(Array.from(this.pages).map(page => page.applyContextSetting(name, value)));
+  }
+
+  async setLocale(locale) {
+    // Firefox refuses an override that is not a language tag; refuse it here,
+    // before a page that cannot take it opens.
+    if (locale)
+      Intl.getCanonicalLocales(locale);
+    const applied = this.applySetting('locale', locale);
+    for (const page of this.pages)
+      page.updateLanguageOverride();
+    await applied;
   }
 
   async grantPermissions(origin, permissions) {

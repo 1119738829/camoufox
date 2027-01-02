@@ -70,15 +70,8 @@ export function initialize(browsingContext, docShell) {
     },
 
     locale: (locale) => {
-      // Camoucat: also propagate to BrowsingContext so the LanguageOverride
-      // synced field reaches Navigator.language consumers
-      // (dom/base/Navigator.cpp reads bc->Top()->GetLanguageOverride()).
-      // docShell.languageOverride alone only updates ICU + JS default locale.
-      try {
-        if (browsingContext && browsingContext.top) {
-          browsingContext.top.languageOverride = locale || "";
-        }
-      } catch (e) { /* fall through */ }
+      // ICU and the JS default locale only. navigator.language reads the
+      // BrowsingContext's override (PageTarget.updateLanguageOverride).
       docShell.languageOverride = locale;
     },
 
